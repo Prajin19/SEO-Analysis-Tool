@@ -1,0 +1,4 @@
+# Store text files with LF line endings in the repository and check them out as LF on every
+# OS. Without this, Git on Windows (core.autocrlf=true) checks files out with CRLF, which makes
+# Prettier's `endOfLine: "lf"` check fail locally while CI on Linux passes.
+* text=auto eol=lf
