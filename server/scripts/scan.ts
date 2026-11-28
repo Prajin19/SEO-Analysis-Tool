@@ -9,6 +9,7 @@
  * The strict production SSRF policy applies: public http(s) addresses on ports 80/443 only.
  */
 import { findAppError } from '../src/lib/errors.js';
+import { describeError } from '../src/lib/redact.js';
 import { createSafeHttp } from '../src/net/safeHttp.js';
 import { runScan } from '../src/scanner/runScan.js';
 
@@ -32,9 +33,7 @@ async function main(args: readonly string[]): Promise<number> {
       const details = appError.details ? ` ${JSON.stringify(appError.details)}` : '';
       process.stderr.write(`Scan failed [${appError.code}]: ${appError.message}${details}\n`);
     } else {
-      process.stderr.write(
-        `Scan failed [UNEXPECTED]: ${err instanceof Error ? err.message : String(err)}\n`,
-      );
+      process.stderr.write(`Scan failed [UNEXPECTED]: ${describeError(err)}\n`);
     }
     return 1;
   } finally {
@@ -49,7 +48,7 @@ main(process.argv.slice(2)).then(
     process.exitCode = code;
   },
   (err: unknown) => {
-    process.stderr.write(`Scan failed [UNEXPECTED]: ${String(err)}\n`);
+    process.stderr.write(`Scan failed [UNEXPECTED]: ${describeError(err)}\n`);
     process.exitCode = 1;
   },
 );

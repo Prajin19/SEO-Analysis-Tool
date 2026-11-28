@@ -28,7 +28,10 @@ function runCli(args: string[]): Promise<{ code: number; stdout: string; stderr:
   });
 }
 
-describe('scan CLI', () => {
+// Each case starts a fresh tsx process that compiles TypeScript from cold. Under a full
+// parallel test run that can exceed Vitest's 5 s default, so allow the same 30 s that
+// runCli() itself allows.
+describe('scan CLI', { timeout: 30_000 }, () => {
   it('prints usage and exits 2 without a URL', async () => {
     const { code, stdout, stderr } = await runCli([]);
     expect(code).toBe(2);

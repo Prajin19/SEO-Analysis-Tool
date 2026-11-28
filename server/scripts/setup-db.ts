@@ -23,6 +23,7 @@
  */
 import { MongoClient, type Db, type IndexDescription } from 'mongodb';
 import { EnvValidationError, loadEnv } from '../src/config/env.js';
+import { describeError } from '../src/lib/redact.js';
 
 type IndexSpec = IndexDescription & { name: string };
 
@@ -97,7 +98,7 @@ main().catch((err: unknown) => {
   if (err instanceof EnvValidationError) {
     console.error(err.message);
   } else {
-    console.error('db:setup failed:', err instanceof Error ? err.message : err);
+    console.error(`db:setup failed: ${describeError(err)}`);
   }
   process.exit(1);
 });

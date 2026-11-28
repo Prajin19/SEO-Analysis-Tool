@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url';
 import { ESLint } from 'eslint';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 
 /**
  * Guards the SSRF lint rule itself: scanner and script code must not make network requests
@@ -15,6 +15,13 @@ async function ruleIds(code: string, filePath: string): Promise<string[]> {
 }
 
 describe('ESLint network restriction', () => {
+  // The first lint call loads the config and the TypeScript parser, which can take several
+  // seconds while many test files run in parallel. Do it once up front, with a generous
+  // time limit, so each test below measures only the rule check itself.
+  beforeAll(async () => {
+    await ruleIds('export {};', 'server/src/scanner/warm-up.ts');
+  }, 60_000);
+
   it.each([
     ["import { request } from 'undici';\nexport const r = request;", 'no-restricted-imports'],
     ["import http from 'node:http';\nexport const h = http;", 'no-restricted-imports'],

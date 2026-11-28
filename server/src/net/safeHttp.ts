@@ -91,8 +91,13 @@ export interface SafeResponse {
 
 export interface SafeHttpClient {
   request(url: string, options: SafeRequestOptions): Promise<SafeResponse>;
-  /** Closes pooled connections (call when a CLI run or test finishes). */
+  /**
+   * Closes pooled connections after in-flight requests finish (call when a CLI run or test
+   * finishes).
+   */
   close(): Promise<void>;
+  /** Aborts in-flight requests and closes every connection now (shutdown past its deadline). */
+  destroy(): Promise<void>;
 }
 
 export function createSafeHttp(options: SafeHttpOptions = {}): SafeHttpClient {
@@ -190,7 +195,7 @@ export function createSafeHttp(options: SafeHttpOptions = {}): SafeHttpClient {
     }
   }
 
-  return { request: safeRequest, close: () => agent.close() };
+  return { request: safeRequest, close: () => agent.close(), destroy: () => agent.destroy() };
 }
 
 /**
