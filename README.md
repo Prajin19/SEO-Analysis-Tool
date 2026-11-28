@@ -10,8 +10,9 @@ rankings over time.
 - **Rank tracking:** scheduled, idempotent background jobs (BullMQ) query the Serper.dev SERP
   API and store daily ranking history for charting.
 
-> Status: **Milestone 1 (deterministic on-page analyzers).** `analyzePage()` turns HTML into
-> schema-validated SEO measurements. Fetching, storage and the API arrive in later milestones.
+> Status: **Milestone 2 (safe fetching and command-line scans).** A page can be scanned end to
+> end from the command line: safe fetch → SEO measurements → broken-link check. Storage, the
+> API and the web UI arrive in later milestones.
 
 ## Tech stack
 
@@ -47,6 +48,27 @@ npm run lint && npm run typecheck && npm test
 | `npm test`                        | Vitest in every workspace         |
 | `npm run dev -w server`           | Run the server with auto-reload   |
 | `npm run db:setup -w server`      | Idempotent collection/index setup |
+| `npm run scan -w server -- <url>` | Scan one page and print JSON      |
+
+## Scanning a page from the command line
+
+```bash
+npm run scan -w server -- https://example.com
+```
+
+On success it prints the scan result as JSON (exit code 0). On failure it prints one line such as
+`Scan failed [BLOCKED_ADDRESS]: …` (exit code 1). With no URL or extra arguments it prints usage
+(exit code 2).
+
+**SSRF protection.** The scanner fetches URLs chosen by users, so every request (the page, each
+redirect, every link check) goes through `server/src/net/safeHttp.ts`. It allows only public
+http(s) addresses on ports 80/443. It checks the IP that is actually connected to, which blocks
+DNS rebinding, and re-checks every redirect. It also enforces timeouts and a 2 MB page limit. A
+lint rule stops scanner code from making network requests any other way. Link checks report only
+confirmed 404/410 as broken; other failures are listed as "unverified".
+
+Page performance in the output is **basic page-fetch performance** measured from the server
+(TTFB, download time, size). It is not Core Web Vitals.
 
 ## Design decisions
 

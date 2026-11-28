@@ -10,13 +10,16 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
     "test:watch": "vitest",
-    "db:setup": "tsx scripts/setup-db.ts"
+    "db:setup": "tsx scripts/setup-db.ts",
+    "scan": "tsx scripts/scan.ts"
   },
   "dependencies": {
     "@seo/shared": "^0.0.0",
     "cheerio": "^1.2.0",
     "dotenv": "^18.0.10",
+    "ipaddr.js": "^2.5.0",
     "mongodb": "^7.9.1",
+    "undici": "8.14.0",
     "zod": "^4.6.7"
   }
 }

@@ -163,3 +163,56 @@ export const ScanMetricsSchema = z.object({
   fetchPerf: FetchPerfMetricsSchema,
 });
 export type ScanMetrics = z.infer<typeof ScanMetricsSchema>;
+
+/**
+ * Why a link couldn't be confirmed working or broken. These are deliberately NOT counted as
+ * broken, to avoid false positives:
+ * - HTTP_STATUS: 401/403 (auth or bot protection), 429 (rate limited), 5xx (often temporary),
+ *   or another unexpected status; the status is recorded
+ * - TIMEOUT, NETWORK_ERROR (DNS or connection failure, possibly a blip on our side)
+ * - BLOCKED: the target or a redirect points to a non-public address (SSRF policy)
+ * - TOO_MANY_REDIRECTS
+ */
+export const UnverifiedReasonSchema = z.enum([
+  'HTTP_STATUS',
+  'TIMEOUT',
+  'NETWORK_ERROR',
+  'BLOCKED',
+  'TOO_MANY_REDIRECTS',
+]);
+export type UnverifiedReason = z.infer<typeof UnverifiedReasonSchema>;
+
+const linkList = <T extends z.ZodType>(item: T) =>
+  z.array(item).max(METRIC_LIMITS.maxLinkCandidates);
+
+/**
+ * Results of checking `links.candidates`. Every checked link lands in exactly one category:
+ * `ok` (2xx/3xx, no redirect), `redirected` (reached after redirects), `broken` (confirmed
+ * 404/410 only), or `unverified`.
+ */
+export const LinkCheckResultsSchema = z
+  .object({
+    checked: count,
+    ok: count,
+    broken: linkList(
+      z.object({ url: z.string(), status: z.union([z.literal(404), z.literal(410)]) }),
+    ),
+    redirected: linkList(
+      z.object({ url: z.string(), finalUrl: z.string(), status: z.number().int() }),
+    ),
+    unverified: linkList(
+      z.object({
+        url: z.string(),
+        reason: UnverifiedReasonSchema,
+        status: z.number().int().nullable(),
+      }),
+    ),
+  })
+  .refine((r) => r.checked === r.ok + r.broken.length + r.redirected.length + r.unverified.length, {
+    message: 'Every checked link must be in exactly one category',
+  });
+export type LinkCheckResults = z.infer<typeof LinkCheckResultsSchema>;
+
+/** A complete scan: the deterministic page measurements plus the link-check results. */
+export const ScanResultSchema = ScanMetricsSchema.extend({ linkChecks: LinkCheckResultsSchema });
+export type ScanResult = z.infer<typeof ScanResultSchema>;
