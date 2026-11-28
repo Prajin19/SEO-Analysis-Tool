@@ -1,14 +1,28 @@
+import cookieParser from 'cookie-parser';
 import express, { type Express } from 'express';
 import type { Db } from 'mongodb';
+import { createAuthController } from './controllers/authController.js';
 import { createHealthController } from './controllers/healthController.js';
+import { createScansController } from './controllers/scansController.js';
 import type { InFlightTracker } from './lib/inFlight.js';
 import { logErrorRedacted } from './lib/redact.js';
-import { createScansController } from './controllers/scansController.js';
+import type { SessionConfig } from './lib/session.js';
+import { createCsrfProtection } from './middleware/csrf.js';
 import { createErrorHandler, notFoundHandler } from './middleware/errorHandler.js';
+import {
+  createAuthRateLimit,
+  createScanRateLimit,
+  DEFAULT_RATE_LIMITS,
+  type RateLimitConfig,
+} from './middleware/rateLimit.js';
+import { createRequireAuth } from './middleware/requireAuth.js';
 import { createScanRepository } from './models/scanRepository.js';
+import { createUserRepository } from './models/userRepository.js';
 import type { SafeHttpClient } from './net/safeHttp.js';
+import { createAuthRouter } from './routes/auth.js';
 import { createHealthRouter } from './routes/health.js';
 import { createScansRouter } from './routes/scans.js';
+import { createAuthService } from './services/authService.js';
 import { createScanService, type ScanFunction } from './services/scanService.js';
 
 export interface AppDeps {
@@ -16,8 +30,21 @@ export interface AppDeps {
   db: Db;
   /** The SSRF-guarded HTTP client used for every scan request. */
   http: SafeHttpClient;
+  /** Session signing key and cookie settings (from loadServerEnv()). Required: no default. */
+  session: SessionConfig;
+  /** Exact origins allowed to make state-changing requests (APP_ORIGINS). Required. */
+  allowedOrigins: readonly string[];
+  /**
+   * Number of reverse proxies in front of the server (TRUST_PROXY), used to find the client IP
+   * for rate limiting. 0 = trust none. Never "trust all". Default 0.
+   */
+  trustProxy?: number;
+  /** Rate limits; tests may raise or lower them. Default: the production limits. */
+  rateLimits?: Partial<RateLimitConfig>;
   /** Override the scanner (tests only); defaults to the real runScan(). */
   scan?: ScanFunction;
+  /** bcrypt work factor (tests only, to stay fast); defaults to the production cost. */
+  bcryptCost?: number;
   /** Where errors are logged (default: console). */
   logError?: (message: string, err: unknown) => void;
   /** Tracks scans in progress; the server passes its own so shutdown can wait for them. */
@@ -32,11 +59,19 @@ export interface AppDeps {
 export function createApp({
   db,
   http,
+  session,
+  allowedOrigins,
+  trustProxy = 0,
+  rateLimits,
   scan,
+  bcryptCost,
   logError = logErrorRedacted,
   inFlight,
 }: AppDeps): Express {
-  const service = createScanService({
+  const users = createUserRepository(db);
+  const requireAuth = createRequireAuth({ users, key: session.key });
+  const authService = createAuthService({ users, bcryptCost });
+  const scanService = createScanService({
     repo: createScanRepository(db),
     http,
     scan,
@@ -44,12 +79,30 @@ export function createApp({
     inFlight,
   });
 
+  const limits = { ...DEFAULT_RATE_LIMITS, ...rateLimits };
+
   const app = express();
   app.disable('x-powered-by');
-  app.use(express.json({ limit: '16kb' })); // a scan request is just { "url": "..." }
+  // How many proxy hops to trust for req.ip. 0 → false (the socket address is the client),
+  // which also lets the rate limiter warn if X-Forwarded-For shows up unexpectedly.
+  app.set('trust proxy', trustProxy === 0 ? false : trustProxy);
+  app.use(createCsrfProtection({ allowedOrigins })); // before parsing: rejected bodies are never read
+  app.use(express.json({ limit: '16kb' })); // requests are small JSON bodies
+  app.use(cookieParser());
 
-  app.use('/api/health', createHealthRouter(createHealthController(db)));
-  app.use('/api/scans', createScansRouter(createScansController(service)));
+  app.use('/api/health', createHealthRouter(createHealthController(db))); // public
+  app.use(
+    '/api/auth',
+    createAuthRouter(
+      createAuthController(authService, session),
+      requireAuth,
+      createAuthRateLimit(limits),
+    ),
+  );
+  app.use(
+    '/api/scans',
+    createScansRouter(createScansController(scanService), requireAuth, createScanRateLimit(limits)),
+  );
 
   app.use(notFoundHandler);
   app.use(createErrorHandler(logError));

@@ -4,6 +4,7 @@ import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../../src/app.js';
 import type { SafeHttpClient } from '../../src/net/safeHttp.js';
+import { TEST_ORIGIN, TEST_SESSION } from '../helpers/auth.js';
 import {
   MEMORY_MONGO_STARTUP_TIMEOUT_MS,
   startMemoryMongo,
@@ -26,7 +27,14 @@ describe('GET /api/health', () => {
   afterAll(() => mongo?.stop());
 
   it('returns 200 when the database answers', async () => {
-    const res = await request(createApp({ db: mongo.db, http: unusedHttp })).get('/api/health');
+    const res = await request(
+      createApp({
+        db: mongo.db,
+        http: unusedHttp,
+        session: TEST_SESSION,
+        allowedOrigins: [TEST_ORIGIN],
+      }),
+    ).get('/api/health');
     expect(res.status).toBe(200);
     expect(HealthResponseSchema.parse(res.body)).toEqual({ status: 'ok', db: 'up' });
   });
@@ -36,7 +44,12 @@ describe('GET /api/health', () => {
     const unreachable = new MongoClient('mongodb://127.0.0.1:1/', {
       serverSelectionTimeoutMS: 300,
     });
-    const app = createApp({ db: unreachable.db('nowhere'), http: unusedHttp });
+    const app = createApp({
+      db: unreachable.db('nowhere'),
+      http: unusedHttp,
+      session: TEST_SESSION,
+      allowedOrigins: [TEST_ORIGIN],
+    });
 
     const res = await request(app).get('/api/health');
     expect(res.status).toBe(503);

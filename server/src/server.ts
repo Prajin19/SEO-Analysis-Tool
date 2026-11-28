@@ -1,9 +1,15 @@
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createApp } from './app.js';
-import { connectMongo, ensureScanIndexes, type MongoConnection } from './db/mongo.js';
+import {
+  connectMongo,
+  ensureScanIndexes,
+  ensureUserIndexes,
+  type MongoConnection,
+} from './db/mongo.js';
 import { createInFlightTracker } from './lib/inFlight.js';
 import { logErrorRedacted } from './lib/redact.js';
+import type { SessionConfig } from './lib/session.js';
 import { createScanRepository } from './models/scanRepository.js';
 import { createSafeHttp, type SafeHttpClient } from './net/safeHttp.js';
 import { markInterruptedScans } from './services/interruptedScanCleanup.js';
@@ -11,7 +17,7 @@ import { markInterruptedScans } from './services/interruptedScanCleanup.js';
 /**
  * Starting and stopping the API server.
  *
- * **Startup order:** connect to MongoDB → create indexes → interrupted-scan cleanup → create
+ * **Startup order:** connect to MongoDB → create indexes (scans, users) → interrupted-scan cleanup → create
  * the safeHttp client → start Express. Cleanup runs before the server accepts requests, so
  * it can't touch a scan started by this process. If any step fails, everything already
  * opened is closed again, in reverse order.
@@ -36,6 +42,12 @@ export interface StartServerOptions {
   /** Port to listen on; 0 picks a free one (tests). */
   port: number;
   host?: string;
+  /** Session signing key and cookie settings. */
+  session: SessionConfig;
+  /** Exact origins allowed to make state-changing requests (APP_ORIGINS). */
+  allowedOrigins: readonly string[];
+  /** Proxy hops to trust for the client IP (TRUST_PROXY); default 0. */
+  trustProxy?: number;
   shutdownGraceMs?: number;
   log?: (message: string) => void;
   logError?: (message: string, err: unknown) => void;
@@ -66,13 +78,22 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
   try {
     mongo = await connect(options.mongoUri, options.dbName);
     await ensureScanIndexes(mongo.db);
+    await ensureUserIndexes(mongo.db); // the unique email index guarantees one account per email
 
     const interrupted = await markInterruptedScans(createScanRepository(mongo.db));
     if (interrupted > 0) log(`Marked ${interrupted} interrupted scan(s) as failed`);
 
     http = createHttp();
     const inFlight = createInFlightTracker();
-    const app = createApp({ db: mongo.db, http, logError, inFlight });
+    const app = createApp({
+      db: mongo.db,
+      http,
+      session: options.session,
+      allowedOrigins: options.allowedOrigins,
+      trustProxy: options.trustProxy,
+      logError,
+      inFlight,
+    });
     const server = await listen(app, options.port, options.host);
     const { port } = server.address() as AddressInfo;
 

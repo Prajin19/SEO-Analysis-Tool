@@ -9,8 +9,8 @@ import {
 import type { RequestHandler } from 'express';
 import { z } from 'zod';
 import { AppError } from '../lib/errors.js';
+import { authenticatedOwner } from '../middleware/requireAuth.js';
 import {
-  ANONYMOUS_OWNER,
   parseObjectId,
   type ScanDocument,
   type ScanSummaryDocument,
@@ -21,8 +21,8 @@ import { parseRequest, sendJson } from './respond.js';
 /**
  * HTTP handlers for scans: validate input, call the service, shape and validate the response.
  *
- * Every call passes an owner. Until authentication exists (Milestone 4) that is always
- * ANONYMOUS_OWNER; Milestone 4 replaces it with the logged-in user.
+ * Every call passes the logged-in user as owner (these routes sit behind requireAuth), so a
+ * user only ever sees and creates their own scans. Another user's scan is a 404.
  *
  * Express 5 forwards errors from async handlers to the error handler automatically.
  */
@@ -53,7 +53,7 @@ export function createScansController(service: ScanService): ScansController {
      */
     async create(req, res) {
       const { url } = parseRequest(CreateScanRequestSchema, req.body);
-      const scan = await service.createScan(ANONYMOUS_OWNER, url);
+      const scan = await service.createScan(authenticatedOwner(res), url);
       sendJson(res, 201, ScanSchema, toScan(scan));
     },
 
@@ -65,7 +65,7 @@ export function createScansController(service: ScanService): ScansController {
         cursor = parseObjectId(query.cursor);
         if (!cursor) throw new AppError('VALIDATION_ERROR', 'cursor is not a valid scan id');
       }
-      const page = await service.listScans(ANONYMOUS_OWNER, {
+      const page = await service.listScans(authenticatedOwner(res), {
         limit: query.limit,
         cursor,
         hostname: query.hostname,
@@ -80,7 +80,7 @@ export function createScansController(service: ScanService): ScansController {
     async get(req, res) {
       const id = parseObjectId(String(req.params.id));
       if (!id) throw new AppError('NOT_FOUND', 'Scan not found');
-      const scan = await service.getScan(ANONYMOUS_OWNER, id);
+      const scan = await service.getScan(authenticatedOwner(res), id);
       sendJson(res, 200, ScanSchema, toScan(scan));
     },
   };

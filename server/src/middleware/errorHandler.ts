@@ -12,7 +12,13 @@ import { isClientGone, sendError } from '../controllers/respond.js';
  * | malformed JSON body                       | 400    | INVALID_JSON                 |
  * | other body problems (e.g. bad charset)    | 4xx    | BAD_REQUEST                  |
  * | body over the size limit                  | 413    | PAYLOAD_TOO_LARGE            |
+ * | no valid session                          | 401    | UNAUTHENTICATED              |
+ * | wrong email or password                   | 401    | INVALID_CREDENTIALS          |
+ * | request from a disallowed origin (CSRF)   | 403    | CSRF_ORIGIN                  |
  * | unknown scan / route (NOT_FOUND)          | 404    | NOT_FOUND                    |
+ * | email already registered                  | 409    | EMAIL_TAKEN                  |
+ * | body that isn't JSON                      | 415    | UNSUPPORTED_MEDIA_TYPE       |
+ * | too many requests                         | 429    | RATE_LIMITED (+ Retry-After) |
  * | scan status couldn't be saved             | 500    | SCAN_STATE_CONFLICT          |
  * | anything else (bugs, database errors)     | 500    | INTERNAL_ERROR, generic text |
  *
@@ -23,7 +29,13 @@ import { isClientGone, sendError } from '../controllers/respond.js';
 /** AppError codes that may be shown to the client, with their HTTP status. */
 const PUBLIC_APP_ERRORS: Record<string, number> = {
   VALIDATION_ERROR: 400,
+  UNAUTHENTICATED: 401,
+  INVALID_CREDENTIALS: 401,
+  CSRF_ORIGIN: 403,
   NOT_FOUND: 404,
+  EMAIL_TAKEN: 409,
+  UNSUPPORTED_MEDIA_TYPE: 415,
+  RATE_LIMITED: 429,
   SCAN_STATE_CONFLICT: 500,
 };
 

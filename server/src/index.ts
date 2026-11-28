@@ -1,5 +1,6 @@
-import { EnvValidationError, loadEnv } from './config/env.js';
+import { EnvValidationError, loadServerEnv } from './config/env.js';
 import { describeError } from './lib/redact.js';
+import { shouldUseSecureCookies } from './lib/session.js';
 import { startServer } from './server.js';
 
 /**
@@ -7,11 +8,14 @@ import { startServer } from './server.js';
  * Nothing printed here contains the connection string or any other secret.
  */
 async function main(): Promise<void> {
-  const env = loadEnv();
+  const env = loadServerEnv();
   const server = await startServer({
     mongoUri: env.MONGODB_URI,
     dbName: env.MONGODB_DB_NAME,
     port: env.PORT,
+    session: { key: env.JWT_SECRET, secureCookies: shouldUseSecureCookies(env.NODE_ENV) },
+    allowedOrigins: env.APP_ORIGINS,
+    trustProxy: env.TRUST_PROXY,
   });
   console.log(
     `API listening on http://localhost:${server.port} (NODE_ENV=${env.NODE_ENV}, database "${env.MONGODB_DB_NAME}")`,

@@ -1,10 +1,15 @@
-import { Router } from 'express';
+import { Router, type RequestHandler } from 'express';
 import type { ScansController } from '../controllers/scansController.js';
 
-/** /api/scans: URL → controller wiring only. */
-export function createScansRouter(controller: ScansController): Router {
+/** /api/scans: URL → controller wiring only. Every scan route requires a logged-in user. */
+export function createScansRouter(
+  controller: ScansController,
+  requireAuth: RequestHandler,
+  scanRateLimit: RequestHandler,
+): Router {
   const router = Router();
-  router.post('/', controller.create);
+  router.use(requireAuth);
+  router.post('/', scanRateLimit, controller.create); // per user, after requireAuth
   router.get('/', controller.list);
   router.get('/:id', controller.get);
   return router;

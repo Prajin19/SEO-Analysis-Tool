@@ -3,7 +3,13 @@ import type { AddressInfo } from 'node:net';
 import { ScanSchema } from '@seo/shared';
 import { ObjectId } from 'mongodb';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { connectMongo, SCAN_INDEXES, SCANS_COLLECTION } from '../src/db/mongo.js';
+import {
+  connectMongo,
+  SCAN_INDEXES,
+  SCANS_COLLECTION,
+  USER_INDEXES,
+  USERS_COLLECTION,
+} from '../src/db/mongo.js';
 import { createSafeHttp, type SafeHttpClient } from '../src/net/safeHttp.js';
 import { startServer, type RunningServer, type StartServerOptions } from '../src/server.js';
 import {
@@ -11,14 +17,22 @@ import {
   startMemoryMongo,
   type MemoryMongo,
 } from './helpers/memoryMongo.js';
+import { createTestUser, TEST_ORIGIN, TEST_SESSION, type TestUser } from './helpers/auth.js';
 import { startTestServer, stubResolver, type TestServer } from './net/testServer.js';
 
 const PAGE = '<html lang="en"><head><title>Server test</title></head><body></body></html>';
+
+/**
+ * Waiting for a scan to start: under a full parallel test run a request can take more than
+ * vi.waitFor's default 1 s just to reach the server, so allow plenty. Resolves as soon as it starts.
+ */
+const UNTIL_STARTED = { timeout: 10_000 };
 
 describe('startServer / stop (in-memory MongoDB)', () => {
   let mongo: MemoryMongo;
   let site: TestServer;
   let base: string;
+  let user: TestUser; // scan routes require a session
   const dbName = `server_test_${new ObjectId().toHexString()}`;
 
   beforeAll(async () => {
@@ -33,6 +47,7 @@ describe('startServer / stop (in-memory MongoDB)', () => {
       },
     });
     base = `http://site.test:${site.port}`;
+    user = await createTestUser(mongo.client.db(dbName));
   }, MEMORY_MONGO_STARTUP_TIMEOUT_MS);
 
   afterAll(async () => {
@@ -85,6 +100,8 @@ describe('startServer / stop (in-memory MongoDB)', () => {
     const log = vi.fn();
     const logError = vi.fn();
     const server = await startServer({
+      session: TEST_SESSION,
+      allowedOrigins: [TEST_ORIGIN],
       mongoUri: mongo.uri, // the local in-memory server, never Atlas
       dbName,
       port: 0,
@@ -102,7 +119,7 @@ describe('startServer / stop (in-memory MongoDB)', () => {
   const postScan = (api: string, url: string, signal?: AbortSignal) =>
     fetch(`${api}/api/scans`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', cookie: user.cookie, origin: TEST_ORIGIN },
       body: JSON.stringify({ url }),
       signal,
     });
@@ -147,6 +164,14 @@ describe('startServer / stop (in-memory MongoDB)', () => {
       expect(stored).toMatchObject({ scanStatus: 'failed', scanError: { code: 'INTERRUPTED' } });
       const indexNames = (await scans().indexes()).map((i) => i.name);
       for (const spec of SCAN_INDEXES) expect(indexNames).toContain(spec.name);
+      // The unique email index exists before the server accepts its first registration.
+      const userIndexes = await db().collection(USERS_COLLECTION).indexes();
+      for (const spec of USER_INDEXES) {
+        expect(userIndexes.find((i) => i.name === spec.name)).toMatchObject({
+          key: spec.key,
+          unique: true,
+        });
+      }
       expect(log).toHaveBeenCalledWith('Marked 1 interrupted scan(s) as failed');
       await server.stop();
     });
@@ -157,6 +182,8 @@ describe('startServer / stop (in-memory MongoDB)', () => {
       const createHttp = vi.fn(testHttp);
       await expect(
         startServer({
+          session: TEST_SESSION,
+          allowedOrigins: [TEST_ORIGIN],
           mongoUri: 'mongodb://127.0.0.1:1/',
           dbName,
           port: 0,
@@ -181,6 +208,8 @@ describe('startServer / stop (in-memory MongoDB)', () => {
 
       await expect(
         startServer({
+          session: TEST_SESSION,
+          allowedOrigins: [TEST_ORIGIN],
           mongoUri: mongo.uri,
           dbName: conflictDb,
           port: 0,
@@ -203,6 +232,8 @@ describe('startServer / stop (in-memory MongoDB)', () => {
 
       await expect(
         startServer({
+          session: TEST_SESSION,
+          allowedOrigins: [TEST_ORIGIN],
           mongoUri: mongo.uri,
           dbName,
           port,
@@ -227,8 +258,9 @@ describe('startServer / stop (in-memory MongoDB)', () => {
     it('lets an in-flight scan finish and respond, refuses new connections, then closes HTTP client and MongoDB', async () => {
       const { server, api, http, mongoClose } = await start();
       const pending = postScan(api, `${base}/slow-page`);
-      await vi.waitFor(async () =>
-        expect(await scans().countDocuments({ scanStatus: 'running' })).toBe(1),
+      await vi.waitFor(
+        async () => expect(await scans().countDocuments({ scanStatus: 'running' })).toBe(1),
+        UNTIL_STARTED,
       );
 
       const stopped = server.stop();
@@ -250,8 +282,9 @@ describe('startServer / stop (in-memory MongoDB)', () => {
       const { server, api } = await start();
       const abort = new AbortController();
       postScan(api, `${base}/slow-page`, abort.signal).catch(() => {});
-      await vi.waitFor(async () =>
-        expect(await scans().countDocuments({ scanStatus: 'running' })).toBe(1),
+      await vi.waitFor(
+        async () => expect(await scans().countDocuments({ scanStatus: 'running' })).toBe(1),
+        UNTIL_STARTED,
       );
       abort.abort(); // the client is gone; the scan continues
 
@@ -266,8 +299,9 @@ describe('startServer / stop (in-memory MongoDB)', () => {
       try {
         const first = await start({ shutdownGraceMs: 150 });
         postScan(first.api, `${base}/very-slow-page`).catch(() => {}); // the page takes 1.5 s
-        await vi.waitFor(async () =>
-          expect(await scans().countDocuments({ scanStatus: 'running' })).toBe(1),
+        await vi.waitFor(
+          async () => expect(await scans().countDocuments({ scanStatus: 'running' })).toBe(1),
+          UNTIL_STARTED,
         );
 
         const startedAt = Date.now();

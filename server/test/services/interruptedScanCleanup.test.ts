@@ -3,7 +3,6 @@ import { ObjectId } from 'mongodb';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { ensureScanIndexes, SCANS_COLLECTION } from '../../src/db/mongo.js';
 import {
-  ANONYMOUS_OWNER,
   createScanRepository,
   type Owner,
   type ScanRepository,
@@ -19,6 +18,8 @@ import {
 } from '../helpers/memoryMongo.js';
 
 const RESULT = { note: 'stub result' } as unknown as ScanResult;
+/** The logged-in user in these tests (scans always belong to a real user). */
+const OWNER: Owner = { userId: new ObjectId() };
 const OTHER_USER: Owner = { userId: new ObjectId() };
 
 describe('markInterruptedScans (in-memory MongoDB)', () => {
@@ -37,16 +38,16 @@ describe('markInterruptedScans (in-memory MongoDB)', () => {
     await mongo.db.collection(SCANS_COLLECTION).deleteMany({});
   });
 
-  const insert = (owner: Owner = ANONYMOUS_OWNER) =>
+  const insert = (owner: Owner = OWNER) =>
     repo.insertRunning(owner, { url: 'https://example.com/', hostname: 'example.com' });
 
   it('changes only running scans, for every owner, and leaves finished scans exactly as they were', async () => {
-    const runningMine = await insert(ANONYMOUS_OWNER);
+    const runningMine = await insert(OWNER);
     const runningTheirs = await insert(OTHER_USER);
     const completed = await insert();
-    await repo.markCompleted(ANONYMOUS_OWNER, completed._id, RESULT);
+    await repo.markCompleted(OWNER, completed._id, RESULT);
     const failed = await insert();
-    await repo.markFailed(ANONYMOUS_OWNER, failed._id, { code: 'TIMEOUT', message: 'timed out' });
+    await repo.markFailed(OWNER, failed._id, { code: 'TIMEOUT', message: 'timed out' });
 
     const finishedBefore = await mongo.db
       .collection(SCANS_COLLECTION)
@@ -56,7 +57,7 @@ describe('markInterruptedScans (in-memory MongoDB)', () => {
     expect(await markInterruptedScans(repo)).toBe(2);
 
     for (const [owner, id] of [
-      [ANONYMOUS_OWNER, runningMine._id],
+      [OWNER, runningMine._id],
       [OTHER_USER, runningTheirs._id],
     ] as const) {
       expect(await repo.findById(owner, id)).toMatchObject({

@@ -16,6 +16,19 @@ export const SCAN_INDEXES: (IndexDescription & { name: string })[] = [
   { name: 'scanStatus_1_startedAt_1', key: { scanStatus: 1, startedAt: 1 } },
 ];
 
+/** Name of the collection that stores user accounts. */
+export const USERS_COLLECTION = 'users';
+
+/**
+ * Indexes on `users`. The unique email index is what actually guarantees one account per
+ * email: even if two registrations for the same address race each other, MongoDB accepts
+ * only one. Emails are stored normalized (trimmed, lowercased), so the index compares the
+ * normalized form.
+ */
+export const USER_INDEXES: (IndexDescription & { name: string })[] = [
+  { name: 'email_1', key: { email: 1 }, unique: true },
+];
+
 export interface MongoConnection {
   client: MongoClient;
   db: Db;
@@ -53,4 +66,9 @@ export async function connectMongo(
  */
 export async function ensureScanIndexes(db: Db): Promise<void> {
   await db.collection(SCANS_COLLECTION).createIndexes(SCAN_INDEXES);
+}
+
+/** Creates the user indexes if they don't exist. Idempotent, like `ensureScanIndexes()`. */
+export async function ensureUserIndexes(db: Db): Promise<void> {
+  await db.collection(USERS_COLLECTION).createIndexes(USER_INDEXES);
 }

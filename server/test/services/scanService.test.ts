@@ -4,7 +4,6 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { ensureScanIndexes, SCANS_COLLECTION } from '../../src/db/mongo.js';
 import { AppError } from '../../src/lib/errors.js';
 import {
-  ANONYMOUS_OWNER,
   createScanRepository,
   type Owner,
   type ScanRepository,
@@ -24,6 +23,8 @@ import { startTestServer, stubResolver, type TestServer } from '../net/testServe
 
 const URL_ = 'https://www.example.com/page';
 const RESULT = { url: URL_, note: 'stub result' } as unknown as ScanResult;
+/** The logged-in user in these tests (scans always belong to a real user). */
+const OWNER: Owner = { userId: new ObjectId() };
 const OTHER_USER: Owner = { userId: new ObjectId() };
 
 /** The HTTP client is only used by the real scanner; stub-scanner tests never call it. */
@@ -61,26 +62,26 @@ describe('scanService (in-memory MongoDB)', () => {
   describe('createScan: scanning outcomes are stored', () => {
     it('stores and returns a completed scan with its result', async () => {
       const scan = vi.fn<ScanFunction>().mockResolvedValue(RESULT);
-      const doc = await service(scan).createScan(ANONYMOUS_OWNER, URL_);
+      const doc = await service(scan).createScan(OWNER, URL_);
 
       expect(scan).toHaveBeenCalledWith(unusedHttp, URL_);
       expect(doc).toMatchObject({
         url: URL_,
         hostname: 'www.example.com',
-        userId: null,
+        userId: OWNER.userId,
         scanStatus: 'completed',
         scanError: null,
         reportStatus: null,
         result: RESULT,
       });
       expect(doc.completedAt).toBeInstanceOf(Date);
-      expect(await repo.findById(ANONYMOUS_OWNER, doc._id)).toEqual(doc); // what is stored
+      expect(await repo.findById(OWNER, doc._id)).toEqual(doc); // what is stored
     });
 
     it('stores a classified scanner error (AppError) as a failed scan with its code', async () => {
       const scan: ScanFunction = () =>
         Promise.reject(new AppError('TIMEOUT', 'The request timed out'));
-      const doc = await service(scan).createScan(ANONYMOUS_OWNER, URL_);
+      const doc = await service(scan).createScan(OWNER, URL_);
       expect(doc).toMatchObject({
         scanStatus: 'failed',
         scanError: { code: 'TIMEOUT', message: 'The request timed out' },
@@ -91,7 +92,7 @@ describe('scanService (in-memory MongoDB)', () => {
     it('finds an AppError wrapped as the cause of another error', async () => {
       const scan: ScanFunction = () =>
         Promise.reject(new Error('wrapper', { cause: new AppError('NOT_HTML', 'Not HTML') }));
-      const doc = await service(scan).createScan(ANONYMOUS_OWNER, URL_);
+      const doc = await service(scan).createScan(OWNER, URL_);
       expect(doc.scanError).toEqual({ code: 'NOT_HTML', message: 'Not HTML' });
     });
 
@@ -101,7 +102,7 @@ describe('scanService (in-memory MongoDB)', () => {
     ])('stores %s as INTERNAL_ERROR with a generic message, and logs it', async (_l, thrown) => {
       const logError = vi.fn();
       const scan: ScanFunction = () => Promise.reject(thrown);
-      const doc = await service(scan, {}, logError).createScan(ANONYMOUS_OWNER, URL_);
+      const doc = await service(scan, {}, logError).createScan(OWNER, URL_);
 
       expect(doc.scanStatus).toBe('failed');
       expect(doc.scanError).toEqual(UNEXPECTED_SCAN_ERROR);
@@ -124,7 +125,7 @@ describe('scanService (in-memory MongoDB)', () => {
         markFailed,
       });
 
-      await expect(svc.createScan(ANONYMOUS_OWNER, URL_)).rejects.toBe(dbError);
+      await expect(svc.createScan(OWNER, URL_)).rejects.toBe(dbError);
       expect(markFailed).not.toHaveBeenCalled();
       // The scan was not misclassified: it stays running (startup cleanup handles it).
       const [stored] = await mongo.db.collection(SCANS_COLLECTION).find().toArray();
@@ -136,7 +137,7 @@ describe('scanService (in-memory MongoDB)', () => {
       const svc = service(() => Promise.reject(new AppError('TIMEOUT', 't')), {
         markFailed: () => Promise.reject(dbError),
       });
-      await expect(svc.createScan(ANONYMOUS_OWNER, URL_)).rejects.toBe(dbError);
+      await expect(svc.createScan(OWNER, URL_)).rejects.toBe(dbError);
     });
 
     it.each([
@@ -144,7 +145,7 @@ describe('scanService (in-memory MongoDB)', () => {
       ['markFailed', () => Promise.reject(new AppError('TIMEOUT', 't'))],
     ] as const)('raises SCAN_STATE_CONFLICT when %s updates nothing', async (method, scan) => {
       const svc = service(scan, { [method]: () => Promise.resolve(false) });
-      await expect(svc.createScan(ANONYMOUS_OWNER, URL_)).rejects.toMatchObject({
+      await expect(svc.createScan(OWNER, URL_)).rejects.toMatchObject({
         code: 'SCAN_STATE_CONFLICT',
         details: { scanId: expect.stringMatching(/^[0-9a-f]{24}$/) as unknown },
       });
@@ -153,7 +154,7 @@ describe('scanService (in-memory MongoDB)', () => {
     it('does not run the scan if the scan record cannot be created', async () => {
       const scan = vi.fn<ScanFunction>();
       const svc = service(scan, { insertRunning: () => Promise.reject(new Error('db down')) });
-      await expect(svc.createScan(ANONYMOUS_OWNER, URL_)).rejects.toThrow('db down');
+      await expect(svc.createScan(OWNER, URL_)).rejects.toThrow('db down');
       expect(scan).not.toHaveBeenCalled();
     });
   });
@@ -163,7 +164,7 @@ describe('scanService (in-memory MongoDB)', () => {
       'rejects %j with VALIDATION_ERROR and stores nothing',
       async (url) => {
         const scan = vi.fn<ScanFunction>();
-        await expect(service(scan).createScan(ANONYMOUS_OWNER, url)).rejects.toMatchObject({
+        await expect(service(scan).createScan(OWNER, url)).rejects.toMatchObject({
           code: 'VALIDATION_ERROR',
         });
         expect(scan).not.toHaveBeenCalled();
@@ -179,26 +180,26 @@ describe('scanService (in-memory MongoDB)', () => {
       () => Promise.reject(new TypeError('bug')),
       () => Promise.reject(new AppError('NOT_HTML', 'not html')),
     ];
-    for (const scan of outcomes) await service(scan).createScan(ANONYMOUS_OWNER, URL_);
+    for (const scan of outcomes) await service(scan).createScan(OWNER, URL_);
     expect(await runningCount()).toBe(0);
   });
 
   describe('getScan / listScans', () => {
     it("returns the owner's scan and NOT_FOUND for anyone else", async () => {
-      const doc = await service(() => Promise.resolve(RESULT)).createScan(ANONYMOUS_OWNER, URL_);
+      const doc = await service(() => Promise.resolve(RESULT)).createScan(OWNER, URL_);
       const svc = service(vi.fn());
-      expect((await svc.getScan(ANONYMOUS_OWNER, doc._id))._id.equals(doc._id)).toBe(true);
+      expect((await svc.getScan(OWNER, doc._id))._id.equals(doc._id)).toBe(true);
       await expect(svc.getScan(OTHER_USER, doc._id)).rejects.toMatchObject({ code: 'NOT_FOUND' });
-      await expect(svc.getScan(ANONYMOUS_OWNER, new ObjectId())).rejects.toMatchObject({
+      await expect(svc.getScan(OWNER, new ObjectId())).rejects.toMatchObject({
         code: 'NOT_FOUND',
       });
     });
 
     it('lists through the repository, scoped to the owner', async () => {
       const ok = service(() => Promise.resolve(RESULT));
-      await ok.createScan(ANONYMOUS_OWNER, URL_);
+      await ok.createScan(OWNER, URL_);
       await ok.createScan(OTHER_USER, URL_);
-      const page = await ok.listScans(ANONYMOUS_OWNER, { limit: 10 });
+      const page = await ok.listScans(OWNER, { limit: 10 });
       expect(page.items).toHaveLength(1);
       expect(page.items[0]).not.toHaveProperty('result');
     });
@@ -232,10 +233,7 @@ describe('scanService (in-memory MongoDB)', () => {
     });
 
     it('stores a completed scan whose result is valid', async () => {
-      const doc = await createScanService({ repo, http }).createScan(
-        ANONYMOUS_OWNER,
-        `${base}/page`,
-      );
+      const doc = await createScanService({ repo, http }).createScan(OWNER, `${base}/page`);
       expect(doc.scanStatus).toBe('completed');
       expect(doc.hostname).toBe('site.test');
       expect(ScanResultSchema.safeParse(doc.result).success).toBe(true);
@@ -247,7 +245,7 @@ describe('scanService (in-memory MongoDB)', () => {
       ['evil', 'BLOCKED_ADDRESS'],
     ])('stores a real scanner failure (%s) with code %s', async (path, code) => {
       const url = path === 'evil' ? `http://evil.test:${server.port}/` : `${base}${path}`;
-      const doc = await createScanService({ repo, http }).createScan(ANONYMOUS_OWNER, url);
+      const doc = await createScanService({ repo, http }).createScan(OWNER, url);
       expect(doc).toMatchObject({ scanStatus: 'failed', scanError: { code }, result: null });
     });
   });

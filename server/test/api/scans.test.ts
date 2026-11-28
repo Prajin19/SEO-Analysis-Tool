@@ -20,10 +20,36 @@ import {
   startMemoryMongo,
   type MemoryMongo,
 } from '../helpers/memoryMongo.js';
+import {
+  createTestUser,
+  NO_RATE_LIMITS,
+  TEST_ORIGIN,
+  TEST_SESSION,
+  type TestUser,
+} from '../helpers/auth.js';
 import { startTestServer, stubResolver, type TestServer } from '../net/testServer.js';
 
 const PAGE =
   '<html lang="en"><head><title>API test page</title></head><body><h1>Hi</h1></body></html>';
+
+/**
+ * Waiting for a scan to start: under a full parallel test run a request can take more than
+ * vi.waitFor's default 1 s just to reach the server, so allow plenty. Resolves as soon as it starts.
+ */
+const UNTIL_STARTED = { timeout: 10_000 };
+
+/** The logged-in user every request below is sent as (scan routes require a session). */
+let alice: TestUser;
+
+function asAlice(target: Express) {
+  const agent = request(target);
+  return {
+    get: (path: string) => agent.get(path).set('Cookie', alice.cookie),
+    post: (path: string) => agent.post(path).set('Cookie', alice.cookie).set('Origin', TEST_ORIGIN),
+    delete: (path: string) =>
+      agent.delete(path).set('Cookie', alice.cookie).set('Origin', TEST_ORIGIN),
+  };
+}
 
 describe('/api/scans (in-memory MongoDB, local test server)', () => {
   let mongo: MemoryMongo;
@@ -49,7 +75,15 @@ describe('/api/scans (in-memory MongoDB, local test server)', () => {
       allowedPorts: [server.port],
       resolveAll: stubResolver({ 'site.test': ['127.0.0.1'], 'evil.test': ['10.0.0.1'] }),
     });
-    app = createApp({ db: mongo.db, http, logError });
+    app = createApp({
+      db: mongo.db,
+      http,
+      session: TEST_SESSION,
+      allowedOrigins: [TEST_ORIGIN],
+      rateLimits: NO_RATE_LIMITS,
+      logError,
+    });
+    alice = await createTestUser(mongo.db);
   }, MEMORY_MONGO_STARTUP_TIMEOUT_MS);
 
   afterAll(async () => {
@@ -72,7 +106,7 @@ describe('/api/scans (in-memory MongoDB, local test server)', () => {
 
   describe('POST /api/scans', () => {
     it('runs the scan, stores it and returns 201 with a completed, schema-valid scan', async () => {
-      const res = await request(app)
+      const res = await asAlice(app)
         .post('/api/scans')
         .send({ url: `${base}/page` });
 
@@ -89,7 +123,7 @@ describe('/api/scans (in-memory MongoDB, local test server)', () => {
       expect(res.body).not.toHaveProperty('userId'); // internal field stays internal
 
       const stored = await scans().findOne({ _id: new ObjectId(scan.id) });
-      expect(stored).toMatchObject({ userId: null, scanStatus: 'completed' });
+      expect(stored).toMatchObject({ userId: alice.owner.userId, scanStatus: 'completed' });
     });
 
     it.each([
@@ -100,7 +134,7 @@ describe('/api/scans (in-memory MongoDB, local test server)', () => {
       async (path, code) => {
         const before = server.hits.length;
         const url = path === 'evil' ? `http://evil.test:${server.port}/` : `${base}${path}`;
-        const res = await request(app).post('/api/scans').send({ url });
+        const res = await asAlice(app).post('/api/scans').send({ url });
 
         expect(res.status).toBe(201);
         expect(ScanSchema.parse(res.body)).toMatchObject({
@@ -114,7 +148,17 @@ describe('/api/scans (in-memory MongoDB, local test server)', () => {
 
     it('stores an unexpected scanner bug as INTERNAL_ERROR without leaking details', async () => {
       const scan: ScanFunction = () => Promise.reject(new TypeError('secret internal detail'));
-      const res = await request(createApp({ db: mongo.db, http, scan, logError }))
+      const res = await asAlice(
+        createApp({
+          db: mongo.db,
+          http,
+          session: TEST_SESSION,
+          allowedOrigins: [TEST_ORIGIN],
+          rateLimits: NO_RATE_LIMITS,
+          scan,
+          logError,
+        }),
+      )
         .post('/api/scans')
         .send({ url: `${base}/page` });
 
@@ -133,25 +177,25 @@ describe('/api/scans (in-memory MongoDB, local test server)', () => {
       [{ url: `https://example.com/${'a'.repeat(MAX_URL_LENGTH)}` }, 'too long'],
       [['https://example.com'], 'array body'],
     ])('returns 400 VALIDATION_ERROR for %j (%s) and stores nothing', async (body, _reason) => {
-      const res = await request(app).post('/api/scans').send(body);
+      const res = await asAlice(app).post('/api/scans').send(body);
       expect(res.status).toBe(400);
       const error = expectError(res.body, 'VALIDATION_ERROR');
       expect(error.details?.issues).toBeInstanceOf(Array);
       expect(await scans().countDocuments()).toBe(0);
     });
 
-    it('returns 400 VALIDATION_ERROR for a non-JSON body', async () => {
-      const res = await request(app)
+    it('returns 415 UNSUPPORTED_MEDIA_TYPE for a non-JSON body (CSRF protection)', async () => {
+      const res = await asAlice(app)
         .post('/api/scans')
         .set('Content-Type', 'text/plain')
         .send(`url=${base}/page`);
-      expect(res.status).toBe(400);
-      expectError(res.body, 'VALIDATION_ERROR');
+      expect(res.status).toBe(415);
+      expectError(res.body, 'UNSUPPORTED_MEDIA_TYPE');
       expect(await scans().countDocuments()).toBe(0);
     });
 
     it('returns 400 INVALID_JSON for malformed JSON', async () => {
-      const res = await request(app)
+      const res = await asAlice(app)
         .post('/api/scans')
         .set('Content-Type', 'application/json')
         .send('{"url": ');
@@ -160,7 +204,7 @@ describe('/api/scans (in-memory MongoDB, local test server)', () => {
     });
 
     it('returns 413 PAYLOAD_TOO_LARGE for an oversized body', async () => {
-      const res = await request(app)
+      const res = await asAlice(app)
         .post('/api/scans')
         .send({ url: `${base}/page`, padding: 'x'.repeat(20_000) });
       expect(res.status).toBe(413);
@@ -182,7 +226,17 @@ describe('/api/scans (in-memory MongoDB, local test server)', () => {
         );
         return { url: `${base}/page` } as unknown as ScanResult;
       };
-      const res = await request(createApp({ db: mongo.db, http, scan, logError }))
+      const res = await asAlice(
+        createApp({
+          db: mongo.db,
+          http,
+          session: TEST_SESSION,
+          allowedOrigins: [TEST_ORIGIN],
+          rateLimits: NO_RATE_LIMITS,
+          scan,
+          logError,
+        }),
+      )
         .post('/api/scans')
         .send({ url: `${base}/page` });
 
@@ -205,14 +259,20 @@ describe('/api/scans (in-memory MongoDB, local test server)', () => {
         port,
         method: 'POST',
         path: '/api/scans',
-        headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) },
+        headers: {
+          'content-type': 'application/json',
+          'content-length': Buffer.byteLength(body),
+          cookie: alice.cookie,
+          origin: TEST_ORIGIN,
+        },
       });
       req.on('error', () => {}); // we abort on purpose
       req.end(body);
 
       // Wait until the scan has started, then hang up.
-      await vi.waitFor(async () =>
-        expect(await scans().countDocuments({ scanStatus: 'running' })).toBe(1),
+      await vi.waitFor(
+        async () => expect(await scans().countDocuments({ scanStatus: 'running' })).toBe(1),
+        UNTIL_STARTED,
       );
       req.destroy();
 
@@ -231,18 +291,18 @@ describe('/api/scans (in-memory MongoDB, local test server)', () => {
   describe('GET /api/scans', () => {
     const createScans = async (n: number, path = '/page') => {
       for (let i = 0; i < n; i++)
-        await request(app)
+        await asAlice(app)
           .post('/api/scans')
           .send({ url: `${base}${path}` });
     };
 
     it('lists schema-valid summaries newest first, without results', async () => {
       await createScans(2);
-      await request(app)
+      await asAlice(app)
         .post('/api/scans')
         .send({ url: `${base}/json` }); // a failed one
 
-      const res = await request(app).get('/api/scans');
+      const res = await asAlice(app).get('/api/scans');
       expect(res.status).toBe(200);
       const page = ScanListResponseSchema.parse(res.body);
       expect(page.items.map((s) => s.scanStatus)).toEqual(['failed', 'completed', 'completed']);
@@ -252,12 +312,12 @@ describe('/api/scans (in-memory MongoDB, local test server)', () => {
 
     it('pages with the cursor: default 20, then the rest, without duplicates', async () => {
       await createScans(22);
-      const first = ScanListResponseSchema.parse((await request(app).get('/api/scans')).body);
+      const first = ScanListResponseSchema.parse((await asAlice(app).get('/api/scans')).body);
       expect(first.items).toHaveLength(20);
       expect(first.nextCursor).not.toBeNull();
 
       const second = ScanListResponseSchema.parse(
-        (await request(app).get(`/api/scans?cursor=${first.nextCursor}`)).body,
+        (await asAlice(app).get(`/api/scans?cursor=${first.nextCursor}`)).body,
       );
       expect(second.items).toHaveLength(2);
       expect(second.nextCursor).toBeNull();
@@ -267,10 +327,10 @@ describe('/api/scans (in-memory MongoDB, local test server)', () => {
 
     it('filters by hostname (case-insensitive) and respects limit', async () => {
       await createScans(3);
-      const res = await request(app).get('/api/scans?hostname=SITE.TEST&limit=2');
+      const res = await asAlice(app).get('/api/scans?hostname=SITE.TEST&limit=2');
       expect(res.status).toBe(200);
       expect(res.body.items).toHaveLength(2);
-      expect((await request(app).get('/api/scans?hostname=other.test')).body.items).toHaveLength(0);
+      expect((await asAlice(app).get('/api/scans?hostname=other.test')).body.items).toHaveLength(0);
     });
 
     it("never lists another owner's scans", async () => {
@@ -287,7 +347,7 @@ describe('/api/scans (in-memory MongoDB, local test server)', () => {
         startedAt: new Date(),
         completedAt: null,
       });
-      const res = await request(app).get('/api/scans');
+      const res = await asAlice(app).get('/api/scans');
       expect(res.body.items.map((s: { hostname: string }) => s.hostname)).toEqual(['site.test']);
     });
 
@@ -299,7 +359,7 @@ describe('/api/scans (in-memory MongoDB, local test server)', () => {
       ['limit=1&limit=2', 'repeated limit'],
       ['cursor=not-an-id', 'malformed cursor'],
     ])('returns 400 VALIDATION_ERROR for ?%s (%s)', async (query, _reason) => {
-      const res = await request(app).get(`/api/scans?${query}`);
+      const res = await asAlice(app).get(`/api/scans?${query}`);
       expect(res.status).toBe(400);
       expectError(res.body, 'VALIDATION_ERROR');
     });
@@ -308,11 +368,11 @@ describe('/api/scans (in-memory MongoDB, local test server)', () => {
   describe('GET /api/scans/:id', () => {
     it('returns the full, schema-valid scan', async () => {
       const created = (
-        await request(app)
+        await asAlice(app)
           .post('/api/scans')
           .send({ url: `${base}/page` })
       ).body;
-      const res = await request(app).get(`/api/scans/${created.id}`);
+      const res = await asAlice(app).get(`/api/scans/${created.id}`);
       expect(res.status).toBe(200);
       expect(ScanSchema.parse(res.body)).toEqual(ScanSchema.parse(created));
     });
@@ -322,7 +382,7 @@ describe('/api/scans (in-memory MongoDB, local test server)', () => {
       ['not-an-id', 'malformed id'],
       ['aaaaaaaaaaaa', '12-character id the driver would accept'],
     ])('returns 404 NOT_FOUND for %s (%s)', async (id, _reason) => {
-      const res = await request(app).get(`/api/scans/${id}`);
+      const res = await asAlice(app).get(`/api/scans/${id}`);
       expect(res.status).toBe(404);
       expectError(res.body, 'NOT_FOUND');
     });
@@ -340,14 +400,14 @@ describe('/api/scans (in-memory MongoDB, local test server)', () => {
         startedAt: new Date(),
         completedAt: new Date(),
       });
-      const res = await request(app).get(`/api/scans/${insertedId.toHexString()}`);
+      const res = await asAlice(app).get(`/api/scans/${insertedId.toHexString()}`);
       expect(res.status).toBe(404);
       expectError(res.body, 'NOT_FOUND');
     });
 
     it('returns a generic 500 if stored data fails response validation (a server bug)', async () => {
       const { insertedId } = await scans().insertOne({
-        userId: null,
+        userId: alice.owner.userId,
         url: 'https://example.com/',
         hostname: 'example.com',
         scanStatus: 'corrupted',
@@ -358,7 +418,7 @@ describe('/api/scans (in-memory MongoDB, local test server)', () => {
         startedAt: new Date(),
         completedAt: null,
       });
-      const res = await request(app).get(`/api/scans/${insertedId.toHexString()}`);
+      const res = await asAlice(app).get(`/api/scans/${insertedId.toHexString()}`);
       expect(res.status).toBe(500);
       expect(expectError(res.body, 'INTERNAL_ERROR').message).toBe('An unexpected error occurred');
       expect(JSON.stringify(res.body)).not.toContain('corrupted');
@@ -373,13 +433,13 @@ describe('/api/scans (in-memory MongoDB, local test server)', () => {
       ['post', '/api/health'],
       ['delete', '/api/scans/665f1c2e9b1d4a0012345678'],
     ] as const)('%s %s returns 404 NOT_FOUND in the shared shape', async (method, path) => {
-      const res = await request(app)[method](path);
+      const res = await asAlice(app)[method](path);
       expect(res.status).toBe(404);
       expectError(res.body, 'NOT_FOUND');
     });
 
     it('does not advertise the framework', async () => {
-      const res = await request(app).get('/api/scans');
+      const res = await asAlice(app).get('/api/scans');
       expect(res.headers['x-powered-by']).toBeUndefined();
     });
   });

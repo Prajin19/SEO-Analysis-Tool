@@ -3,7 +3,6 @@ import { ObjectId } from 'mongodb';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { ensureScanIndexes, SCANS_COLLECTION } from '../../src/db/mongo.js';
 import {
-  ANONYMOUS_OWNER,
   createScanRepository,
   parseObjectId,
   type Owner,
@@ -17,6 +16,8 @@ import {
 
 /** A stand-in result; the repository stores it as-is (runScan has already validated it). */
 const RESULT = { url: 'https://example.com/', note: 'stored as-is' } as unknown as ScanResult;
+/** The logged-in user in these tests (scans always belong to a real user). */
+const OWNER: Owner = { userId: new ObjectId() };
 const OTHER_USER: Owner = { userId: new ObjectId() };
 const FIXED_TIME = new Date('2026-11-28T10:00:00.000Z');
 
@@ -37,15 +38,15 @@ describe('scanRepository (in-memory MongoDB)', () => {
     await mongo.db.collection(SCANS_COLLECTION).deleteMany({});
   });
 
-  const insert = (owner: Owner = ANONYMOUS_OWNER, hostname = 'example.com') =>
+  const insert = (owner: Owner = OWNER, hostname = 'example.com') =>
     repo.insertRunning(owner, { url: `https://${hostname}/`, hostname });
 
   describe('insertRunning', () => {
     it('stores a running scan for the owner, with every later field empty', async () => {
-      const doc = await insert(ANONYMOUS_OWNER, 'Example.COM');
+      const doc = await insert(OWNER, 'Example.COM');
       expect(await mongo.db.collection(SCANS_COLLECTION).findOne({ _id: doc._id })).toEqual({
         _id: doc._id,
-        userId: null,
+        userId: OWNER.userId,
         url: 'https://Example.COM/',
         hostname: 'example.com',
         scanStatus: 'running',
@@ -67,26 +68,26 @@ describe('scanRepository (in-memory MongoDB)', () => {
   describe('findById', () => {
     it("finds the owner's scan", async () => {
       const doc = await insert();
-      expect((await repo.findById(ANONYMOUS_OWNER, doc._id))?._id.equals(doc._id)).toBe(true);
+      expect((await repo.findById(OWNER, doc._id))?._id.equals(doc._id)).toBe(true);
     });
 
     it("never returns another owner's scan, in either direction", async () => {
-      const mine = await insert(ANONYMOUS_OWNER);
+      const mine = await insert(OWNER);
       const theirs = await insert(OTHER_USER);
-      expect(await repo.findById(ANONYMOUS_OWNER, theirs._id)).toBeNull();
+      expect(await repo.findById(OWNER, theirs._id)).toBeNull();
       expect(await repo.findById(OTHER_USER, mine._id)).toBeNull();
     });
 
     it('returns null for an unknown id', async () => {
-      expect(await repo.findById(ANONYMOUS_OWNER, new ObjectId())).toBeNull();
+      expect(await repo.findById(OWNER, new ObjectId())).toBeNull();
     });
   });
 
   describe('markCompleted / markFailed', () => {
     it('moves a running scan to completed with its result', async () => {
       const doc = await insert();
-      expect(await repo.markCompleted(ANONYMOUS_OWNER, doc._id, RESULT)).toBe(true);
-      expect(await repo.findById(ANONYMOUS_OWNER, doc._id)).toMatchObject({
+      expect(await repo.markCompleted(OWNER, doc._id, RESULT)).toBe(true);
+      expect(await repo.findById(OWNER, doc._id)).toMatchObject({
         scanStatus: 'completed',
         result: RESULT,
         scanError: null,
@@ -97,8 +98,8 @@ describe('scanRepository (in-memory MongoDB)', () => {
     it('moves a running scan to failed with its error', async () => {
       const doc = await insert();
       const error = { code: 'TIMEOUT', message: 'The request timed out' };
-      expect(await repo.markFailed(ANONYMOUS_OWNER, doc._id, error)).toBe(true);
-      expect(await repo.findById(ANONYMOUS_OWNER, doc._id)).toMatchObject({
+      expect(await repo.markFailed(OWNER, doc._id, error)).toBe(true);
+      expect(await repo.findById(OWNER, doc._id)).toMatchObject({
         scanStatus: 'failed',
         scanError: error,
         result: null,
@@ -108,24 +109,20 @@ describe('scanRepository (in-memory MongoDB)', () => {
 
     it("does not touch another owner's scan", async () => {
       const theirs = await insert(OTHER_USER);
-      expect(await repo.markCompleted(ANONYMOUS_OWNER, theirs._id, RESULT)).toBe(false);
-      expect(await repo.markFailed(ANONYMOUS_OWNER, theirs._id, { code: 'X', message: 'y' })).toBe(
-        false,
-      );
+      expect(await repo.markCompleted(OWNER, theirs._id, RESULT)).toBe(false);
+      expect(await repo.markFailed(OWNER, theirs._id, { code: 'X', message: 'y' })).toBe(false);
       expect((await repo.findById(OTHER_USER, theirs._id))?.scanStatus).toBe('running');
     });
 
     it('never overwrites a scan that has already finished', async () => {
       const doc = await insert();
-      await repo.markCompleted(ANONYMOUS_OWNER, doc._id, RESULT);
-      expect(await repo.markFailed(ANONYMOUS_OWNER, doc._id, { code: 'X', message: 'y' })).toBe(
-        false,
-      );
-      expect((await repo.findById(ANONYMOUS_OWNER, doc._id))?.scanStatus).toBe('completed');
+      await repo.markCompleted(OWNER, doc._id, RESULT);
+      expect(await repo.markFailed(OWNER, doc._id, { code: 'X', message: 'y' })).toBe(false);
+      expect((await repo.findById(OWNER, doc._id))?.scanStatus).toBe('completed');
     });
 
     it('returns false for an unknown id', async () => {
-      expect(await repo.markCompleted(ANONYMOUS_OWNER, new ObjectId(), RESULT)).toBe(false);
+      expect(await repo.markCompleted(OWNER, new ObjectId(), RESULT)).toBe(false);
     });
   });
 
@@ -133,9 +130,9 @@ describe('scanRepository (in-memory MongoDB)', () => {
     it('returns summaries without the result, newest first', async () => {
       const first = await insert();
       const second = await insert();
-      await repo.markCompleted(ANONYMOUS_OWNER, second._id, RESULT);
+      await repo.markCompleted(OWNER, second._id, RESULT);
 
-      const { items, nextCursor } = await repo.list(ANONYMOUS_OWNER, { limit: 10 });
+      const { items, nextCursor } = await repo.list(OWNER, { limit: 10 });
       expect(items.map((s) => s._id.toHexString())).toEqual([
         second._id.toHexString(),
         first._id.toHexString(),
@@ -145,30 +142,30 @@ describe('scanRepository (in-memory MongoDB)', () => {
     });
 
     it("lists only the owner's scans", async () => {
-      await insert(ANONYMOUS_OWNER);
+      await insert(OWNER);
       await insert(OTHER_USER);
       await insert(OTHER_USER);
-      expect((await repo.list(ANONYMOUS_OWNER, { limit: 10 })).items).toHaveLength(1);
+      expect((await repo.list(OWNER, { limit: 10 })).items).toHaveLength(1);
       expect((await repo.list(OTHER_USER, { limit: 10 })).items).toHaveLength(2);
     });
 
     it('filters by hostname, case-insensitively, within the owner', async () => {
-      await insert(ANONYMOUS_OWNER, 'a.test');
-      await insert(ANONYMOUS_OWNER, 'b.test');
+      await insert(OWNER, 'a.test');
+      await insert(OWNER, 'b.test');
       await insert(OTHER_USER, 'a.test');
-      const { items } = await repo.list(ANONYMOUS_OWNER, { limit: 10, hostname: 'A.TEST' });
+      const { items } = await repo.list(OWNER, { limit: 10, hostname: 'A.TEST' });
       expect(items.map((s) => s.hostname)).toEqual(['a.test']);
     });
 
     it('returns an empty page when there are no scans', async () => {
-      expect(await repo.list(ANONYMOUS_OWNER, { limit: 10 })).toEqual({
+      expect(await repo.list(OWNER, { limit: 10 })).toEqual({
         items: [],
         nextCursor: null,
       });
     });
 
     it.each([0, -1, 1.5, 101])('rejects an invalid limit (%s)', async (limit) => {
-      await expect(repo.list(ANONYMOUS_OWNER, { limit })).rejects.toThrow(RangeError);
+      await expect(repo.list(OWNER, { limit })).rejects.toThrow(RangeError);
     });
 
     describe('cursor pagination', () => {
@@ -176,7 +173,7 @@ describe('scanRepository (in-memory MongoDB)', () => {
         const pages: string[][] = [];
         let cursor: ObjectId | undefined;
         for (;;) {
-          const page = await repo.list(ANONYMOUS_OWNER, { limit, cursor, hostname });
+          const page = await repo.list(OWNER, { limit, cursor, hostname });
           pages.push(page.items.map((s) => s._id.toHexString()));
           if (page.nextCursor === null) return pages;
           cursor = page.nextCursor;
@@ -209,10 +206,10 @@ describe('scanRepository (in-memory MongoDB)', () => {
         const older: string[] = [];
         for (let i = 0; i < 6; i++) older.push((await insert())._id.toHexString());
 
-        const page1 = await repo.list(ANONYMOUS_OWNER, { limit: 3 });
+        const page1 = await repo.list(OWNER, { limit: 3 });
         await insert(); // a new scan arrives while the user is paging
         await insert();
-        const page2 = await repo.list(ANONYMOUS_OWNER, {
+        const page2 = await repo.list(OWNER, {
           limit: 3,
           cursor: page1.nextCursor ?? undefined,
         });
@@ -224,8 +221,8 @@ describe('scanRepository (in-memory MongoDB)', () => {
 
       it('paginates within a hostname filter', async () => {
         for (let i = 0; i < 5; i++) {
-          await insert(ANONYMOUS_OWNER, 'a.test');
-          await insert(ANONYMOUS_OWNER, 'b.test');
+          await insert(OWNER, 'a.test');
+          await insert(OWNER, 'b.test');
         }
         const pages = await collectAll(2, 'a.test');
         expect(pages.flat()).toHaveLength(5);
@@ -236,21 +233,21 @@ describe('scanRepository (in-memory MongoDB)', () => {
 
   describe('failAllRunningScans (system task)', () => {
     it('fails running scans of every owner and leaves finished scans alone', async () => {
-      const running1 = await insert(ANONYMOUS_OWNER);
+      const running1 = await insert(OWNER);
       const running2 = await insert(OTHER_USER);
       const done = await insert();
-      await repo.markCompleted(ANONYMOUS_OWNER, done._id, RESULT);
+      await repo.markCompleted(OWNER, done._id, RESULT);
 
       const error = { code: 'INTERRUPTED', message: 'The server stopped before the scan finished' };
       expect(await repo.failAllRunningScans(error)).toBe(2);
 
-      expect(await repo.findById(ANONYMOUS_OWNER, running1._id)).toMatchObject({
+      expect(await repo.findById(OWNER, running1._id)).toMatchObject({
         scanStatus: 'failed',
         scanError: error,
         completedAt: FIXED_TIME,
       });
       expect((await repo.findById(OTHER_USER, running2._id))?.scanStatus).toBe('failed');
-      expect((await repo.findById(ANONYMOUS_OWNER, done._id))?.scanStatus).toBe('completed');
+      expect((await repo.findById(OWNER, done._id))?.scanStatus).toBe('completed');
     });
 
     it('returns 0 when nothing is running', async () => {

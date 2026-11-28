@@ -13,16 +13,19 @@ import { SCANS_COLLECTION } from '../db/mongo.js';
  *
  * **Ownership:** every method that touches a user's scans takes a required `owner` argument
  * and adds `{ userId: owner.userId }` to its filter through `ownerFilter()`. A scan owned by
- * someone else is therefore invisible: not found, not listed, not updated. Until
- * authentication exists (Milestone 4) every request uses `ANONYMOUS_OWNER` (`userId: null`).
- * The one exception is `failAllRunningScans()`, a system maintenance task that is
- * deliberately not owner-scoped and is named to make that obvious.
+ * someone else is therefore invisible: not found, not listed, not updated. The owner is
+ * always the logged-in user (see requireAuth). The one exception is `failAllRunningScans()`,
+ * a system maintenance task that is deliberately not owner-scoped and is named to make that
+ * obvious.
  */
 
 /** A scan as stored in MongoDB. */
 export interface ScanDocument {
   _id: ObjectId;
-  /** Owner of the scan; null until authentication exists. */
+  /**
+   * The user who created the scan. New scans always have one. Scans stored by Milestone 3
+   * before authentication existed have `null`; no user owns them, so they are never shown.
+   */
   userId: ObjectId | null;
   url: string;
   hostname: string;
@@ -39,13 +42,10 @@ export interface ScanDocument {
 /** A scan without its (large) result, as returned by `list()`. */
 export type ScanSummaryDocument = Omit<ScanDocument, 'result'>;
 
-/** Whose data a call may see or change. */
+/** Whose data a call may see or change: always a real user (never null). */
 export interface Owner {
-  readonly userId: ObjectId | null;
+  readonly userId: ObjectId;
 }
-
-/** The owner of every request until authentication exists (Milestone 4). */
-export const ANONYMOUS_OWNER: Owner = Object.freeze({ userId: null });
 
 export interface ListOptions {
   /** Page size, 1 to SCAN_LIST_LIMITS.max. */
