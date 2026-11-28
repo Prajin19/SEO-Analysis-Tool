@@ -10,7 +10,8 @@ rankings over time.
 - **Rank tracking:** scheduled, idempotent background jobs (BullMQ) query the Serper.dev SERP
   API and store daily ranking history for charting.
 
-> Status: **Milestone 0 (project setup).** Features arrive in later milestones.
+> Status: **Milestone 1 (deterministic on-page analyzers).** `analyzePage()` turns HTML into
+> schema-validated SEO measurements. Fetching, storage and the API arrive in later milestones.
 
 ## Tech stack
 

@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+export * from './scan.js';
+
 /**
  * Lifecycle of a scan (fetch + deterministic metrics).
  * Kept separate from the report lifecycle so metrics stay available even if the AI step fails.

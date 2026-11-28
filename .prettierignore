@@ -2,3 +2,7 @@ node_modules/
 dist/
 coverage/
 package-lock.json
+
+# HTML test fixtures are test data: their exact markup (including deliberately malformed
+# HTML) is what the tests check, so a formatter must never rewrite them.
+server/test/fixtures/

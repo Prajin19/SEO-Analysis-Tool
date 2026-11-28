@@ -149,3 +149,50 @@ gives a less detailed history chart).
   built by one helper from the same inputs, so they can't drift apart.
 - 4 Serper calls per keyword per day. With 3 keywords the free 2,500 credits last about 200
   days, and the 50/day cap bounds the worst case.
+
+## 005: Analyzers are pure functions over one shared parse (Milestone 1)
+
+**Decision:** The HTML is parsed once with Cheerio (`createAnalyzerContext`), and each analyzer
+is a pure function `(context) → measurements`. `analyzePage()` combines them and validates the
+result with the shared Zod schema.
+
+**Why:**
+
+**Alternatives considered:** each analyzer parsing the HTML itself; analyzer classes or a
+plugin registry; using regular expressions on raw HTML instead of a parser.
+
+**Consequences / trade-offs:**
+
+## 006: Measurements are separate from recommendations (Milestone 1)
+
+**Decision:** Metrics contain only facts (counts, texts, lengths, URLs). The recommended ranges
+(title 30–60, description 70–160 code points) live in `thresholds.ts` and are not applied in
+Milestone 1.
+
+**Why:**
+
+**Alternatives considered:** storing "ok"/"too long" flags directly in the metrics.
+
+**Consequences / trade-offs:**
+
+## 007: Text length in NFC-normalized Unicode code points (Milestone 1)
+
+**Decision:**
+
+**Why:**
+
+**Alternatives considered:** JavaScript `.length` (UTF-16 units); grapheme clusters
+(`Intl.Segmenter`); pixel width, which is what Google actually truncates by.
+
+**Consequences / trade-offs:**
+
+## 008: Internal links ignore "www.", canonical host comparison does not (Milestone 1)
+
+**Decision:**
+
+**Why:**
+
+**Alternatives considered:** treating all subdomains as internal, which needs a public-suffix
+list (a new dependency).
+
+**Consequences / trade-offs:**
