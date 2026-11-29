@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { MongoMemoryServer } from 'mongodb-memory-server';
+import { MongoMemoryReplSet, MongoMemoryServer } from 'mongodb-memory-server';
 import { MongoClient, type Db } from 'mongodb';
 
 /**
@@ -43,6 +43,30 @@ export async function startMemoryMongo(): Promise<MemoryMongo> {
     async stop() {
       await client.close();
       await server.stop();
+    },
+  };
+}
+
+/**
+ * Like `startMemoryMongo`, but a one-member replica set, because MongoDB transactions
+ * (used to commit rank runs) need one. Atlas clusters are replica sets too.
+ */
+export async function startMemoryReplSet(): Promise<MemoryMongo> {
+  const replSet = await MongoMemoryReplSet.create({
+    replSet: { count: 1, storageEngine: 'wiredTiger', ip: '127.0.0.1' },
+  });
+  const uri = replSet.getUri();
+  assertLocalUri(uri);
+
+  const client = await MongoClient.connect(uri);
+  const db = client.db(`test_${randomUUID().replaceAll('-', '')}`);
+  return {
+    uri,
+    client,
+    db,
+    async stop() {
+      await client.close();
+      await replSet.stop();
     },
   };
 }

@@ -16,11 +16,13 @@
   "dependencies": {
     "@seo/shared": "^0.0.0",
     "bcryptjs": "^3.0.3",
+    "bullmq": "^5.81.6",
     "cheerio": "^1.2.0",
     "cookie-parser": "^1.4.7",
     "dotenv": "^18.0.10",
     "express": "^5.3.0",
     "express-rate-limit": "^8.7.5",
+    "ioredis": "5.11.1",
     "ipaddr.js": "^2.5.0",
     "jose": "^6.2.18",
     "mongodb": "^7.9.1",

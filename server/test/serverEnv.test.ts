@@ -13,6 +13,8 @@ const valid = (overrides: Record<string, string | undefined> = {}) => ({
   ...BASE,
   JWT_SECRET: strongSecret(),
   APP_ORIGINS: 'http://localhost:5173',
+  REDIS_URL: 'redis://127.0.0.1:6379',
+  SERPER_API_KEY: randomBytes(20).toString('hex'),
   ...overrides,
 });
 
@@ -121,7 +123,13 @@ describe('parseServerEnv', () => {
         problems(valid({ NODE_ENV: 'production', APP_ORIGINS: 'http://app.example.com' })).join(),
       ).toContain('must all use https in production');
       expect(
-        problems(valid({ NODE_ENV: 'production', APP_ORIGINS: 'https://app.example.com' })),
+        problems(
+          valid({
+            NODE_ENV: 'production',
+            APP_ORIGINS: 'https://app.example.com',
+            REDIS_URL: 'rediss://default:pw@cache.example.com:6379', // TLS is required there
+          }),
+        ),
       ).toEqual([]);
     });
   });

@@ -57,6 +57,7 @@ describe('authentication API (in-memory MongoDB)', () => {
     mongo = await startMemoryMongo();
     await ensureUserIndexes(mongo.db);
     app = createApp({
+      enqueueRankCheck: null, // rank tracking is not part of these tests
       db: mongo.db,
       http: unusedHttp,
       session: TEST_SESSION,
@@ -109,6 +110,7 @@ describe('authentication API (in-memory MongoDB)', () => {
 
     it('leaves out Secure when secure cookies are off (local http development)', async () => {
       const devApp = createApp({
+        enqueueRankCheck: null, // rank tracking is not part of these tests
         db: mongo.db,
         http: unusedHttp,
         session: { ...TEST_SESSION, secureCookies: false },

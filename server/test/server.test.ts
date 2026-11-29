@@ -11,6 +11,9 @@ import {
   USERS_COLLECTION,
 } from '../src/db/mongo.js';
 import { createSafeHttp, type SafeHttpClient } from '../src/net/safeHttp.js';
+import { createRankQueue, RANK_JOB, TICK_SCHEDULER_ID } from '../src/queue/rankQueue.js';
+import type { RankingOptions } from '../src/queue/ranking.js';
+import { closeRedis, connectRedis, createRedis } from '../src/queue/redis.js';
 import { startServer, type RunningServer, type StartServerOptions } from '../src/server.js';
 import {
   MEMORY_MONGO_STARTUP_TIMEOUT_MS,
@@ -18,6 +21,7 @@ import {
   type MemoryMongo,
 } from './helpers/memoryMongo.js';
 import { createTestUser, TEST_ORIGIN, TEST_SESSION, type TestUser } from './helpers/auth.js';
+import { assertLocalRedisUrl, startRedisProxy, TEST_REDIS_URL } from './helpers/redis.js';
 import { startTestServer, stubResolver, type TestServer } from './net/testServer.js';
 
 const PAGE = '<html lang="en"><head><title>Server test</title></head><body></body></html>';
@@ -254,7 +258,9 @@ describe('startServer / stop (in-memory MongoDB)', () => {
     });
   });
 
-  describe('graceful shutdown', () => {
+  // These tests wait up to UNTIL_STARTED (10 s) for a scan to start, so they need a test
+  // timeout above vitest's 5 s default when the full suite runs in parallel.
+  describe('graceful shutdown', { timeout: 20_000 }, () => {
     it('lets an in-flight scan finish and respond, refuses new connections, then closes HTTP client and MongoDB', async () => {
       const { server, api, http, mongoClose } = await start();
       const pending = postScan(api, `${base}/slow-page`);
@@ -350,5 +356,152 @@ describe('startServer / stop (in-memory MongoDB)', () => {
     const keys: (keyof RunningServer)[] = ['port', 'stop'];
     expect(Object.keys(server).sort()).toEqual([...keys].sort());
     await server.stop();
+  });
+
+  describe('rank tracking (Redis, queue, worker, scheduler)', () => {
+    const ranking = (overrides: Partial<RankingOptions> = {}): RankingOptions => ({
+      redisUrl: TEST_REDIS_URL ?? 'redis://127.0.0.1:6379',
+      serperApiKey: 'test-serper-key-1234567890abcdef',
+      intervalHours: 6,
+      dailyCap: 50,
+      createSerper: () => ({ search: vi.fn() }),
+      keyPrefix: `seo-test-${new ObjectId().toHexString()}`,
+      ...overrides,
+    });
+
+    it('fails fast with REDIS_UNAVAILABLE before listening, and closes MongoDB', async () => {
+      const createHttp = vi.fn(testHttp);
+      const { connect, closeSpy } = spyConnect();
+      await expect(
+        startServer({
+          session: TEST_SESSION,
+          allowedOrigins: [TEST_ORIGIN],
+          mongoUri: mongo.uri,
+          dbName,
+          port: 0,
+          connect,
+          createHttp,
+          log: vi.fn(),
+          logError: vi.fn(),
+          ranking: ranking({ redisUrl: 'redis://user:sup3r-secret@127.0.0.1:1' }),
+        }),
+      ).rejects.toMatchObject({ code: 'REDIS_UNAVAILABLE', message: 'Could not connect to Redis' });
+      expect(createHttp).not.toHaveBeenCalled(); // never got as far as the HTTP client
+      expect(closeSpy).toHaveBeenCalledTimes(1);
+    });
+
+    describe.skipIf(!TEST_REDIS_URL)(
+      'with a real local Redis (TEST_REDIS_URL)',
+      { timeout: 20_000 },
+      () => {
+        async function withQueue<T>(
+          keyPrefix: string,
+          fn: (q: ReturnType<typeof createRankQueue>) => Promise<T>,
+        ) {
+          const redis = createRedis(TEST_REDIS_URL as string);
+          await connectRedis(redis);
+          const queue = createRankQueue(redis, keyPrefix);
+          try {
+            return await fn(queue);
+          } finally {
+            await queue.obliterate({ force: true });
+            await queue.close();
+            await closeRedis(redis);
+          }
+        }
+
+        beforeAll(() => assertLocalRedisUrl(TEST_REDIS_URL as string));
+
+        // Both tests connect through a proxy that watches exactly the server's own Redis
+        // connections (a global count would also see other test files' connections).
+
+        it('starts the worker and the tick scheduler, and stop() closes every Redis connection', async () => {
+          const proxy = await startRedisProxy(TEST_REDIS_URL as string);
+          try {
+            const options = ranking({ redisUrl: proxy.url });
+            const { server, api, log } = await start({ ranking: options });
+
+            expect((await fetch(`${api}/api/health`)).status).toBe(200);
+            expect(log).toHaveBeenCalledWith(expect.stringContaining('Rank tracking started'));
+            expect(proxy.openToRedis()).toBeGreaterThan(0);
+            await withQueue(options.keyPrefix as string, async (queue) => {
+              expect(await queue.getJobScheduler(TICK_SCHEDULER_ID)).toMatchObject({
+                pattern: '5 */6 * * *',
+                tz: 'UTC',
+              });
+            });
+
+            await server.stop();
+            await vi.waitFor(() => expect(proxy.openSockets()).toBe(0), { timeout: 5_000 });
+            expect(proxy.openToRedis()).toBe(0);
+          } finally {
+            await proxy.close();
+          }
+        });
+
+        it('POST /api/keywords enqueues exactly one rank job through the real server wiring', async () => {
+          // The worker doesn't run here (autorun: false), so the job stays in the queue to inspect.
+          const options = ranking({ workerOptions: { autorun: false } });
+          const { server, api } = await start({ ranking: options });
+          try {
+            const res = await fetch(`${api}/api/keywords`, {
+              method: 'POST',
+              headers: {
+                'content-type': 'application/json',
+                cookie: user.cookie,
+                origin: TEST_ORIGIN,
+              },
+              body: JSON.stringify({ term: 'running shoes', targetDomain: 'example.com' }),
+            });
+            expect(res.status).toBe(201);
+            const { id } = (await res.json()) as { id: string };
+
+            await withQueue(options.keyPrefix as string, async (queue) => {
+              const jobs = (await queue.getJobs(['waiting'])).filter((j) => j.name === RANK_JOB);
+              expect(jobs).toHaveLength(1);
+              const data = jobs[0]?.data as { keywordId: string; slotStart: string };
+              expect(data.keywordId).toBe(id);
+              expect(data.slotStart).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}$/);
+              expect(jobs[0]?.id).toBe(`rank-${id}-${data.slotStart}`); // the deterministic id
+            });
+          } finally {
+            await server.stop();
+          }
+        });
+
+        it('a failure while starting the worker closes the server, Redis and MongoDB', async () => {
+          const proxy = await startRedisProxy(TEST_REDIS_URL as string);
+          const http = testHttp();
+          const { connect, closeSpy: mongoClose } = spyConnect();
+          // BullMQ rejects this, so start() fails after Redis connected and the server listened.
+          const options = ranking({ redisUrl: proxy.url, workerOptions: { concurrency: 0 } });
+          try {
+            await expect(
+              startServer({
+                session: TEST_SESSION,
+                allowedOrigins: [TEST_ORIGIN],
+                mongoUri: mongo.uri,
+                dbName,
+                port: 0,
+                host: '127.0.0.1',
+                connect,
+                createHttp: () => http,
+                log: vi.fn(),
+                logError: vi.fn(),
+                ranking: options,
+              }),
+            ).rejects.toThrow('concurrency must be a finite number greater than 0');
+            expect(http.closeSpy).toHaveBeenCalledTimes(1);
+            expect(mongoClose).toHaveBeenCalledTimes(1);
+            expect(proxy.accepted()).toBeGreaterThan(0); // Redis had been connected
+            await vi.waitFor(() => expect(proxy.openSockets()).toBe(0), { timeout: 5_000 });
+            expect(proxy.openToRedis()).toBe(0);
+            await withQueue(options.keyPrefix as string, async () => {});
+          } finally {
+            await proxy.close();
+          }
+        });
+      },
+    );
   });
 });

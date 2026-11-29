@@ -1,8 +1,12 @@
 import { readFileSync } from 'node:fs';
 import {
   ApiErrorSchema,
+  CreateKeywordRequestSchema,
   CreateScanRequestSchema,
+  isIsoCountryCode,
+  ISO_COUNTRY_CODES,
   MAX_URL_LENGTH,
+  RankingHistoryQuerySchema,
   SCAN_LIST_LIMITS,
   ScanListResponseSchema,
   ScanSchema,
@@ -166,5 +170,51 @@ describe('ApiErrorSchema', () => {
 
   it('rejects an error without a code', () => {
     expect(ApiErrorSchema.safeParse({ error: { message: 'oops' } }).success).toBe(false);
+  });
+});
+
+describe('ISO 3166-1 alpha-2 country codes', () => {
+  it('lists exactly the 249 officially assigned codes, all lowercase and unique', () => {
+    expect(ISO_COUNTRY_CODES.size).toBe(249);
+    for (const code of ISO_COUNTRY_CODES) expect(code).toMatch(/^[a-z]{2}$/);
+  });
+
+  it('every listed code is a region the runtime knows by name (a cross-check for typos)', () => {
+    const names = new Intl.DisplayNames(['en'], { type: 'region', fallback: 'none' });
+    for (const code of ISO_COUNTRY_CODES) {
+      expect(names.of(code.toUpperCase()), code).toBeTruthy();
+    }
+  });
+
+  it.each(['us', 'gb', 'de', 'in', 'jp', 'br', 'au'])('accepts %s', (code) => {
+    expect(isIsoCountryCode(code)).toBe(true);
+  });
+
+  it.each(['uk', 'zz', 'xx', 'eu', 'US', 'usa', ''])('rejects %j', (code) => {
+    expect(isIsoCountryCode(code)).toBe(false);
+  });
+});
+
+describe('CreateKeywordRequestSchema / RankingHistoryQuerySchema', () => {
+  it('normalizes a keyword request', () => {
+    expect(
+      CreateKeywordRequestSchema.parse({ term: ' Shoes ', targetDomain: 'Example.COM.' }),
+    ).toEqual({ term: 'Shoes', targetDomain: 'example.com', country: 'us' });
+  });
+
+  it('accepts punycode hostnames and rejects Unicode ones', () => {
+    expect(
+      CreateKeywordRequestSchema.safeParse({ term: 'x', targetDomain: 'xn--mnchen-3ya.de' })
+        .success,
+    ).toBe(true);
+    expect(
+      CreateKeywordRequestSchema.safeParse({ term: 'x', targetDomain: 'münchen.de' }).success,
+    ).toBe(false);
+  });
+
+  it('accepts an empty history query and inclusive equal bounds', () => {
+    expect(RankingHistoryQuerySchema.parse({})).toEqual({});
+    const at = '2026-11-29T06:00:00.000Z';
+    expect(RankingHistoryQuerySchema.safeParse({ from: at, to: at }).success).toBe(true);
   });
 });

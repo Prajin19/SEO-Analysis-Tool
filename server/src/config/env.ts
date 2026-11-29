@@ -1,5 +1,10 @@
 import { config as loadDotenv } from 'dotenv';
 import { z } from 'zod';
+import {
+  ALLOWED_INTERVAL_HOURS,
+  DEFAULT_INTERVAL_HOURS,
+  isAllowedInterval,
+} from '../rank/slots.js';
 
 /**
  * The single source of truth for configuration.
@@ -170,6 +175,65 @@ const AppOriginsSchema = z
   )
   .transform((origins) => [...new Set(origins)]);
 
+// ---------------------------------------------------------------------------------------------
+// Rank tracking (Milestone 5). The API server runs the ranking worker, so REDIS_URL and
+// SERPER_API_KEY are required. An empty value (e.g. `REDIS_URL=` copied from .env.example)
+// counts as "not set", so it gets the "is required" message rather than a format error.
+// ---------------------------------------------------------------------------------------------
+
+const emptyAsUnset = (value: unknown) => (value === '' ? undefined : value);
+
+function isRedisUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return (url.protocol === 'redis:' || url.protocol === 'rediss:') && url.hostname !== '';
+  } catch {
+    return false;
+  }
+}
+
+const RedisUrlSchema = z.preprocess(
+  emptyAsUnset,
+  z
+    .string({
+      error: 'REDIS_URL is required: redis://localhost:6379 locally (see server/.env.example)',
+    })
+    .refine(isRedisUrl, { message: 'REDIS_URL must be a redis:// or rediss:// URL with a host' }),
+);
+
+const SerperApiKeySchema = z.preprocess(
+  emptyAsUnset,
+  z
+    .string({ error: 'SERPER_API_KEY is required (serper.dev dashboard, see server/.env.example)' })
+    .min(20, 'SERPER_API_KEY looks too short to be a real key')
+    .regex(/^\S+$/, 'SERPER_API_KEY must not contain spaces')
+    .refine((value) => !PLACEHOLDER_WORDS.some((word) => value.toLowerCase().includes(word)), {
+      message: 'SERPER_API_KEY looks like a placeholder',
+    }),
+);
+
+const RankIntervalSchema = z.preprocess(
+  emptyAsUnset,
+  z.coerce
+    .number({
+      error: `RANK_CHECK_INTERVAL_HOURS must be one of ${ALLOWED_INTERVAL_HOURS.join(', ')}`,
+    })
+    .refine(isAllowedInterval, {
+      message: `RANK_CHECK_INTERVAL_HOURS must be one of ${ALLOWED_INTERVAL_HOURS.join(', ')} (divides 24, at most 4 checks a day)`,
+    })
+    .default(DEFAULT_INTERVAL_HOURS),
+);
+
+const SerperDailyCapSchema = z.preprocess(
+  emptyAsUnset,
+  z.coerce
+    .number({ error: 'SERPER_DAILY_CAP must be a whole number' })
+    .int('SERPER_DAILY_CAP must be a whole number')
+    .min(1, 'SERPER_DAILY_CAP must be at least 1')
+    .max(10_000, 'SERPER_DAILY_CAP must be at most 10000')
+    .default(50),
+);
+
 export const serverEnvSchema = envSchema
   .extend({
     JWT_SECRET: JwtSecretSchema,
@@ -186,13 +250,25 @@ export const serverEnvSchema = envSchema
       .min(0, 'TRUST_PROXY must be 0 or more')
       .max(10, 'TRUST_PROXY must be at most 10')
       .default(0),
+    /** Redis for the job queue: redis:// locally, rediss:// (TLS, e.g. Upstash) in production. */
+    REDIS_URL: RedisUrlSchema,
+    /** Serper.dev API key for rank lookups. Never logged. */
+    SERPER_API_KEY: SerperApiKeySchema,
+    /** Hours between rank checks per keyword: 6, 8, 12 or 24 (default 6). */
+    RANK_CHECK_INTERVAL_HOURS: RankIntervalSchema,
+    /** Most Serper requests allowed per UTC day, across the whole app (default 50). */
+    SERPER_DAILY_CAP: SerperDailyCapSchema,
   })
   .refine(
     (env) =>
       env.NODE_ENV !== 'production' ||
       env.APP_ORIGINS.every((origin) => origin.startsWith('https://')),
     { message: 'APP_ORIGINS must all use https in production', path: ['APP_ORIGINS'] },
-  );
+  )
+  .refine((env) => env.NODE_ENV !== 'production' || env.REDIS_URL.startsWith('rediss://'), {
+    message: 'REDIS_URL must use rediss:// (TLS) in production',
+    path: ['REDIS_URL'],
+  });
 
 export type ServerEnv = z.infer<typeof serverEnvSchema>;
 

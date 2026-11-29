@@ -64,7 +64,14 @@ boundary, formatted `yyyy-mm-ddTHH` (e.g. `rank:665f1c…:2026-11-27T06`).
 - A day-based runId (`yyyy-mm-dd`) would allow only one row per day, which conflicts with the
   six-hourly schedule. A slot-based runId keeps one row per slot.
 
-**Rules for the Milestone 9 implementation:**
+**Rules for the implementation (built in Milestone 5):**
+
+> **Update (Milestone 5):** the rules below were implemented with three refinements, recorded
+> in later entries. Each lease acquisition also gets a random fencing token, and renew,
+> complete and release check it (012). The snapshot is stored in the same transaction that
+> completes the run, and only while the lease is still live, so a stale or superseded attempt
+> stores nothing and the "same-run concurrency" note in rule 8 no longer applies (013). The
+> interval must be 6, 8, 12 or 24 hours (010).
 
 1. The runId is generated **once, when the job is enqueued**, and stored in the BullMQ job data
    (`{ keywordId, runId, slotStart }`).
@@ -196,3 +203,123 @@ Milestone 1.
 list (a new dependency).
 
 **Consequences / trade-offs:**
+
+## 009: BullMQ 5 with ioredis for background jobs (Milestone 5)
+
+**Decision:** Rank checks run as BullMQ 5 jobs (`bullmq@^5.81`), with `ioredis` pinned to the
+exact version BullMQ itself uses, so our connections are the ones BullMQ expects. The queue
+and the worker each get their own Redis connection; `rediss://` (TLS) is required in
+production (Upstash), `redis://` is allowed locally.
+
+**Why:** Rank checks need work that survives restarts and failures. BullMQ keeps jobs in Redis,
+so they persist across process restarts; it retries failed jobs with backoff; it treats a
+deterministic job id (`rank-{keywordId}-{slot}`) as already enqueued, which deduplicates ticks
+within a slot; and its stalled-job check re-queues a job whose worker died mid-run. Building
+those guarantees by hand would be more code and more risk.
+
+**Alternatives considered:** BullMQ 6 (newer, with reworked Redis backends; most Upstash and
+BullMQ guidance still targets 5.x); `node-redis` (BullMQ can't use it); a cron job with no
+queue (no retries, deduplication or stalled-job recovery).
+
+**Consequences / trade-offs:**
+
+- Redis becomes a required dependency of the API server, locally and in production.
+- Connections need explicit lifecycle management: a fail-fast PING at startup, separate queue
+  and worker connections, and an orderly close on shutdown.
+- BullMQ uses Redis commands continuously, even when idle, which counts against a hosted plan's
+  command limit.
+
+## 010: Check interval limited to 6, 8, 12 or 24 hours (Milestone 5)
+
+**Decision:** `RANK_CHECK_INTERVAL_HOURS` must divide 24 (so every day has the same UTC slots,
+starting at 00:00) and allow at most 4 checks a day. Only 6, 8, 12 and 24 satisfy both. Any
+other value is rejected at startup.
+
+**Why:** An interval that divides 24 gives every day the same UTC slots, starting at 00:00, so
+slot boundaries, run ids and the next due time are predictable and easy to reason about.
+Allowing at most 4 checks a day keeps Serper credit consumption under control: it limits each
+keyword to at most 4 scheduled checks a day. That is not a limit on total requests, because a
+failed check can be retried (up to 3 attempts per job) and repeat its Serper request when no
+cached response exists; the daily cap bounds those.
+
+**Alternatives considered:** any divisor of 24, including 1–4 hours (up to 24 checks and
+credits per keyword per day); a free-form interval (slots would no longer line up with days).
+
+**Consequences / trade-offs:**
+
+- No arbitrary frequencies (for example every 5 hours, or hourly).
+- Shorter intervals give fresher rankings but cost more; 6 hours is the most frequent option,
+  and 24 hours the cheapest.
+
+## 011: A persistent job scheduler plus a tick at startup (Milestone 5)
+
+**Decision:** A BullMQ job scheduler (`rank-tick`, cron `5 */{interval} * * *` in UTC) ticks 5
+minutes after every slot boundary, and the server also ticks once when it starts. A tick
+enqueues the current slot for every due keyword; creating a keyword enqueues its own check at
+once. Missed slots are skipped, never backfilled.
+
+**Why:** A persistent scheduler stored in Redis drives the recurring checks without depending
+on one process's timers. The tick at startup recovers after downtime: keywords that became due
+while the server was asleep or restarting are picked up straight away. Missed slots are skipped
+rather than backfilled, because checking a ranking for a slot that has already passed would
+spend credits on stale data.
+
+**Alternatives considered:** only an in-process timer (lost while the process sleeps or
+restarts); only an external wake-up such as GitHub Actions calling the API (deferred to the
+deployment milestone); backfilling missed slots (spends credits on stale data).
+
+**Consequences / trade-offs:**
+
+- Checks can be delayed: by up to 5 minutes after a boundary normally, and until the next start
+  or tick if the process was down.
+- Missed historical slots are never reconstructed, so the history can have gaps.
+
+## 012: A fencing token on every rank-check lease (Milestone 5)
+
+**Decision:** Every lease acquisition writes a new random `claimToken`, even when the same run
+re-acquires its own lease (a BullMQ retry). Renew, complete and release all filter on
+`{ _id, claimRunId, claimToken }`; reconcile compares the observed `claimRunId`,
+`claimToken` and `claimedAt` exactly before clearing a stale lease.
+
+**Why:** A BullMQ retry, or a stalled job that is re-queued, is another attempt of the same
+run, with the same runId. A fresh random token on every acquisition tells those attempts apart:
+once a newer attempt has acquired the lease, an older (stale) attempt's renew, complete or
+release matches nothing, so it can never modify the newer lease.
+
+**Alternatives considered:** filtering on `claimRunId` alone (two attempts of the same run would
+share one lease and could not be told apart); an incrementing version number instead of a
+random token.
+
+**Consequences / trade-offs:**
+
+- Every lease operation has to carry and check the token, which adds handling and makes the
+  repository more complex.
+- Two attempts of the same run can briefly both believe they hold the lease, but only the
+  latest can renew or commit; at worst the older one makes one extra Serper request.
+
+## 013: Snapshot and run completion saved in one transaction (Milestone 5)
+
+**Decision:** A finished check is committed in one MongoDB transaction: first the fenced
+keyword update (current token, and a lease that is still live at the time of that transaction
+attempt), then the snapshot insert. If the lease check fails, nothing is written; if the insert
+fails, the keyword update is rolled back. The unique `runId` index still guarantees one row per
+slot.
+
+**Why:** Completing the keyword's run and inserting the snapshot must happen together: either
+both or neither. Doing both in one transaction makes them atomic, so a crash can't leave one
+without the other. The fenced keyword update inside the same transaction checks live lease
+ownership (the current token, and a lease that is still live at the time of that attempt), so a
+stale or superseded attempt stores nothing, even if it gets there first.
+
+**Alternatives considered:** inserting the snapshot on its own and treating a duplicate-key error
+as success (a stale attempt that inserts first would win, and a crash between insert and
+completion leaves an inconsistent state); an "outbox" that writes the result into the keyword
+document and copies it to `rankings` later (needs no replica set, but every run must repair a
+possibly missing copy).
+
+**Consequences / trade-offs:**
+
+- MongoDB must run as a replica set: Atlas always does, and local development and tests use a
+  one-member replica set.
+- Transaction retries need care: the driver may run the callback more than once, so the lease
+  check has to read the clock inside each attempt.

@@ -29,6 +29,48 @@ export const USER_INDEXES: (IndexDescription & { name: string })[] = [
   { name: 'email_1', key: { email: 1 }, unique: true },
 ];
 
+/** Name of the collection that stores tracked keywords (and their rank-check leases). */
+export const KEYWORDS_COLLECTION = 'keywords';
+
+/**
+ * Indexes on `keywords`.
+ * - one keyword per user, term, domain and country: the unique index is what prevents
+ *   duplicates, even when two create requests race (no check-then-insert).
+ * - at most `MAX_KEYWORDS_PER_USER` per user: each keyword takes one numbered `slot` (0, 1
+ *   or 2), and the unique `{userId, slot}` index means two racing creates can't both take
+ *   the last free slot.
+ * - due keywords: the scheduler's "active keywords whose next check is due" query.
+ * - leases: reconcile's "leases older than the stale cutoff" query.
+ */
+export const KEYWORD_INDEXES: (IndexDescription & { name: string })[] = [
+  {
+    name: 'userId_1_termNormalized_1_targetDomain_1_country_1',
+    key: { userId: 1, termNormalized: 1, targetDomain: 1, country: 1 },
+    unique: true,
+  },
+  { name: 'userId_1_slot_1', key: { userId: 1, slot: 1 }, unique: true },
+  { name: 'active_1_nextCheckAt_1', key: { active: 1, nextCheckAt: 1 } },
+  { name: 'claimedAt_1', key: { claimedAt: 1 } },
+];
+
+/** Name of the append-only collection of rank-check results (one row per keyword per slot). */
+export const RANKINGS_COLLECTION = 'rankings';
+
+/**
+ * Indexes on `rankings` (see docs/decisions.md #004). The names and definitions are the
+ * ones `db:setup` has always created, so existing databases are unaffected.
+ * - runId_1 (unique): runId = "rank:{keywordId}:{slotStart}" (slotStart as yyyy-mm-ddTHH
+ *   UTC), so there is exactly one row per keyword per slot. A retried insert of the same run
+ *   fails with E11000 instead of creating a duplicate. keywordId is already inside runId, so
+ *   a compound {keywordId, runId} index would add nothing.
+ * - keywordId_1_checkedAt_-1: the history query "rankings for keyword X between dates A and
+ *   B, newest first".
+ */
+export const RANKING_INDEXES: (IndexDescription & { name: string })[] = [
+  { name: 'runId_1', key: { runId: 1 }, unique: true },
+  { name: 'keywordId_1_checkedAt_-1', key: { keywordId: 1, checkedAt: -1 } },
+];
+
 export interface MongoConnection {
   client: MongoClient;
   db: Db;
@@ -71,4 +113,13 @@ export async function ensureScanIndexes(db: Db): Promise<void> {
 /** Creates the user indexes if they don't exist. Idempotent, like `ensureScanIndexes()`. */
 export async function ensureUserIndexes(db: Db): Promise<void> {
   await db.collection(USERS_COLLECTION).createIndexes(USER_INDEXES);
+}
+
+/**
+ * Creates the keyword and ranking indexes if they don't exist. Idempotent, like
+ * `ensureScanIndexes()`. The unique ones are what the rank-tracking guarantees rely on.
+ */
+export async function ensureRankIndexes(db: Db): Promise<void> {
+  await db.collection(KEYWORDS_COLLECTION).createIndexes(KEYWORD_INDEXES);
+  await db.collection(RANKINGS_COLLECTION).createIndexes(RANKING_INDEXES);
 }

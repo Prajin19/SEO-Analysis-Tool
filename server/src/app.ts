@@ -3,6 +3,7 @@ import express, { type Express } from 'express';
 import type { Db } from 'mongodb';
 import { createAuthController } from './controllers/authController.js';
 import { createHealthController } from './controllers/healthController.js';
+import { createKeywordsController } from './controllers/keywordsController.js';
 import { createScansController } from './controllers/scansController.js';
 import type { InFlightTracker } from './lib/inFlight.js';
 import { logErrorRedacted } from './lib/redact.js';
@@ -16,13 +17,17 @@ import {
   type RateLimitConfig,
 } from './middleware/rateLimit.js';
 import { createRequireAuth } from './middleware/requireAuth.js';
+import { createKeywordRepository } from './models/keywordRepository.js';
+import { createRankingRepository } from './models/rankingRepository.js';
 import { createScanRepository } from './models/scanRepository.js';
 import { createUserRepository } from './models/userRepository.js';
 import type { SafeHttpClient } from './net/safeHttp.js';
 import { createAuthRouter } from './routes/auth.js';
 import { createHealthRouter } from './routes/health.js';
+import { createKeywordsRouter } from './routes/keywords.js';
 import { createScansRouter } from './routes/scans.js';
 import { createAuthService } from './services/authService.js';
+import { createKeywordService, type EnqueueRankCheck } from './services/keywordService.js';
 import { createScanService, type ScanFunction } from './services/scanService.js';
 
 export interface AppDeps {
@@ -49,6 +54,12 @@ export interface AppDeps {
   logError?: (message: string, err: unknown) => void;
   /** Tracks scans in progress; the server passes its own so shutdown can wait for them. */
   inFlight?: InFlightTracker;
+  /**
+   * Enqueues a new keyword's first rank check. Deliberately required (not optional), so no
+   * caller can leave it out by accident: the API server passes the queue's function, and
+   * only callers without rank tracking (HTTP tests without Redis) pass `null`.
+   */
+  enqueueRankCheck: EnqueueRankCheck | null;
 }
 
 /**
@@ -67,6 +78,7 @@ export function createApp({
   bcryptCost,
   logError = logErrorRedacted,
   inFlight,
+  enqueueRankCheck,
 }: AppDeps): Express {
   const users = createUserRepository(db);
   const requireAuth = createRequireAuth({ users, key: session.key });
@@ -77,6 +89,13 @@ export function createApp({
     scan,
     logError,
     inFlight,
+  });
+
+  const keywordService = createKeywordService({
+    keywords: createKeywordRepository(db),
+    rankings: createRankingRepository(db),
+    enqueueRankCheck,
+    logError,
   });
 
   const limits = { ...DEFAULT_RATE_LIMITS, ...rateLimits };
@@ -102,6 +121,17 @@ export function createApp({
   app.use(
     '/api/scans',
     createScansRouter(createScansController(scanService), requireAuth, createScanRateLimit(limits)),
+  );
+  app.use(
+    '/api/keywords',
+    createKeywordsRouter(
+      createKeywordsController(keywordService),
+      requireAuth,
+      // The same per-user rule as scan creation (10 per hour), with its own counter. This is
+      // baseline abuse protection only: it does not by itself keep users from exhausting the
+      // shared daily Serper cap (SERPER_DAILY_CAP), which is enforced separately.
+      createScanRateLimit(limits),
+    ),
   );
 
   app.use(notFoundHandler);

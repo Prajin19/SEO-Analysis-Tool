@@ -76,6 +76,7 @@ describe('/api/scans (in-memory MongoDB, local test server)', () => {
       resolveAll: stubResolver({ 'site.test': ['127.0.0.1'], 'evil.test': ['10.0.0.1'] }),
     });
     app = createApp({
+      enqueueRankCheck: null, // rank tracking is not part of these tests
       db: mongo.db,
       http,
       session: TEST_SESSION,
@@ -150,6 +151,7 @@ describe('/api/scans (in-memory MongoDB, local test server)', () => {
       const scan: ScanFunction = () => Promise.reject(new TypeError('secret internal detail'));
       const res = await asAlice(
         createApp({
+          enqueueRankCheck: null, // rank tracking is not part of these tests
           db: mongo.db,
           http,
           session: TEST_SESSION,
@@ -228,6 +230,7 @@ describe('/api/scans (in-memory MongoDB, local test server)', () => {
       };
       const res = await asAlice(
         createApp({
+          enqueueRankCheck: null, // rank tracking is not part of these tests
           db: mongo.db,
           http,
           session: TEST_SESSION,

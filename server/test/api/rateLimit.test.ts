@@ -47,6 +47,7 @@ describe('rate limits (production values: 10 per 15 min per IP, 10 scans per hou
   // Each test gets a fresh app, so each starts with empty in-memory counters.
   const freshApp = (overrides: Partial<AppDeps> = {}): Express =>
     createApp({
+      enqueueRankCheck: null, // rank tracking is not part of these tests
       db: mongo.db,
       http: unusedHttp,
       session: TEST_SESSION,

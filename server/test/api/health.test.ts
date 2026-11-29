@@ -29,6 +29,7 @@ describe('GET /api/health', () => {
   it('returns 200 when the database answers', async () => {
     const res = await request(
       createApp({
+        enqueueRankCheck: null, // rank tracking is not part of these tests
         db: mongo.db,
         http: unusedHttp,
         session: TEST_SESSION,
@@ -45,6 +46,7 @@ describe('GET /api/health', () => {
       serverSelectionTimeoutMS: 300,
     });
     const app = createApp({
+      enqueueRankCheck: null, // rank tracking is not part of these tests
       db: unreachable.db('nowhere'),
       http: unusedHttp,
       session: TEST_SESSION,

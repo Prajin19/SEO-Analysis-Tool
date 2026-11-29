@@ -16,6 +16,12 @@ async function main(): Promise<void> {
     session: { key: env.JWT_SECRET, secureCookies: shouldUseSecureCookies(env.NODE_ENV) },
     allowedOrigins: env.APP_ORIGINS,
     trustProxy: env.TRUST_PROXY,
+    ranking: {
+      redisUrl: env.REDIS_URL,
+      serperApiKey: env.SERPER_API_KEY,
+      intervalHours: env.RANK_CHECK_INTERVAL_HOURS,
+      dailyCap: env.SERPER_DAILY_CAP,
+    },
   });
   console.log(
     `API listening on http://localhost:${server.port} (NODE_ENV=${env.NODE_ENV}, database "${env.MONGODB_DB_NAME}")`,
@@ -28,7 +34,9 @@ async function main(): Promise<void> {
       process.exit(1);
     }
     shuttingDown = true;
-    console.log(`${signal} received: shutting down (waiting for scans in progress)...`);
+    console.log(
+      `${signal} received: shutting down (waiting for scans and rank jobs in progress)...`,
+    );
     server.stop().then(
       () => {
         console.log('Shutdown complete');

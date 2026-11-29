@@ -1,7 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   connectMongo,
+  ensureRankIndexes,
   ensureScanIndexes,
+  KEYWORD_INDEXES,
+  KEYWORDS_COLLECTION,
+  RANKING_INDEXES,
+  RANKINGS_COLLECTION,
   SCAN_INDEXES,
   SCANS_COLLECTION,
 } from '../../src/db/mongo.js';
@@ -49,6 +54,39 @@ describe('db/mongo (in-memory MongoDB)', () => {
     const db = mongo.client.db('conflict_test');
     await db.collection(SCANS_COLLECTION).createIndex({ hostname: 1 }, { name: 'userId_1__id_-1' });
     await expect(ensureScanIndexes(db)).rejects.toThrow();
+  });
+
+  it('creates the keyword and ranking indexes, idempotently', async () => {
+    const db = mongo.client.db('rank_index_test');
+    await ensureRankIndexes(db);
+    const first = await Promise.all(
+      [KEYWORDS_COLLECTION, RANKINGS_COLLECTION].map((name) => db.collection(name).indexes()),
+    );
+    await ensureRankIndexes(db);
+    const second = await Promise.all(
+      [KEYWORDS_COLLECTION, RANKINGS_COLLECTION].map((name) => db.collection(name).indexes()),
+    );
+    expect(second).toEqual(first);
+
+    const [keywordIndexes, rankingIndexes] = second;
+    for (const [specs, actual] of [
+      [KEYWORD_INDEXES, keywordIndexes],
+      [RANKING_INDEXES, rankingIndexes],
+    ] as const) {
+      for (const spec of specs) {
+        expect(actual?.find((index) => index.name === spec.name)).toMatchObject({
+          key: spec.key,
+          ...(spec.unique ? { unique: true } : {}),
+        });
+      }
+    }
+  });
+
+  it('keeps the ranking index names db:setup has always used, so existing databases match', () => {
+    expect(RANKING_INDEXES).toEqual([
+      { name: 'runId_1', key: { runId: 1 }, unique: true },
+      { name: 'keywordId_1_checkedAt_-1', key: { keywordId: 1, checkedAt: -1 } },
+    ]);
   });
 });
 

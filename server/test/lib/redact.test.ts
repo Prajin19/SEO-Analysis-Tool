@@ -34,3 +34,20 @@ describe('logErrorRedacted', () => {
     }
   });
 });
+
+describe('redactSecrets: Redis URLs', () => {
+  it.each([
+    'rediss://default:AbC123-upstash-token@eu1-example.upstash.io:6379',
+    'redis://user:local-pass@127.0.0.1:6379/0',
+    'REDISS://default:tok@host:6379',
+  ])('removes %s', (url) => {
+    const text = redactSecrets(`connect ECONNREFUSED for ${url} after 3 tries`);
+    expect(text).toBe('connect ECONNREFUSED for redis://<redacted> after 3 tries');
+  });
+
+  it('still redacts MongoDB URIs alongside Redis ones', () => {
+    expect(redactSecrets('a mongodb+srv://u:p@h/x b rediss://d:t@h:1 c')).toBe(
+      'a mongodb://<redacted> b redis://<redacted> c',
+    );
+  });
+});

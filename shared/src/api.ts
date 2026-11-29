@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isIsoCountryCode } from './countries.js';
 import { ScanResultSchema } from './scan.js';
 import { ReportStatusSchema, ScanStatusSchema } from './status.js';
 
@@ -178,3 +179,105 @@ export type User = z.infer<typeof UserSchema>;
 /** Response of register, login and `GET /api/auth/me`. The session itself is only in the cookie. */
 export const AuthResponseSchema = z.object({ user: UserSchema });
 export type AuthResponse = z.infer<typeof AuthResponseSchema>;
+
+// --- Rank tracking (Milestone 5) -------------------------------------------------------------
+
+/** Longest keyword accepted, in characters. */
+export const MAX_KEYWORD_TERM_LENGTH = 100;
+/** Most ranking snapshots one history request returns (newest first). */
+export const RANKING_HISTORY_MAX = 400;
+
+const HOSTNAME_LABEL = /^(?!-)[a-z0-9-]{1,63}(?<!-)$/;
+
+/**
+ * A bare hostname such as `example.com` or `blog.example.co.uk`: at least two labels of
+ * letters, digits and hyphens, at most 253 characters. No scheme, path, port or user info,
+ * so a pasted URL is rejected with a clear message rather than guessed at. Internationalized
+ * names must be given in their ASCII (punycode, `xn--…`) form.
+ */
+function isBareHostname(value: string): boolean {
+  if (value.length > 253) return false;
+  const labels = value.split('.');
+  return labels.length >= 2 && labels.every((label) => HOSTNAME_LABEL.test(label));
+}
+
+/** Body of `POST /api/keywords`. Values are normalized (trimmed, lowercased) on the way in. */
+export const CreateKeywordRequestSchema = z.object({
+  term: z
+    .string({ error: 'term is required and must be a string' })
+    .trim()
+    .min(1, 'term is required')
+    .max(MAX_KEYWORD_TERM_LENGTH, `term must be at most ${MAX_KEYWORD_TERM_LENGTH} characters`),
+  targetDomain: z
+    .string({ error: 'targetDomain is required and must be a string' })
+    .trim()
+    .toLowerCase()
+    .transform((value) => value.replace(/\.$/, '')) // a trailing dot is the same host
+    .refine(isBareHostname, 'targetDomain must be a bare hostname such as example.com'),
+  country: z
+    .string({ error: 'country must be a string' })
+    .trim()
+    .toLowerCase()
+    .refine(isIsoCountryCode, 'country must be an ISO 3166-1 alpha-2 code such as us or gb')
+    .default('us'),
+});
+export type CreateKeywordRequest = z.infer<typeof CreateKeywordRequestSchema>;
+
+/** A tracked keyword as the API returns it (no internal lease or ownership fields). */
+export const KeywordSchema = z.object({
+  id: IdSchema,
+  term: z.string(),
+  targetDomain: z.string(),
+  country: z.string(),
+  active: z.boolean(),
+  createdAt: IsoDateSchema,
+  /** When the next rank check is due. */
+  nextCheckAt: IsoDateSchema,
+  lastCheckedAt: IsoDateSchema.nullable(),
+  /** Position in the top results at the last check, or null (not found, or not checked yet). */
+  lastPosition: z.number().int().positive().nullable(),
+});
+export type Keyword = z.infer<typeof KeywordSchema>;
+
+/** Response of `GET /api/keywords`: oldest first. */
+export const KeywordListResponseSchema = z.object({ items: z.array(KeywordSchema) });
+export type KeywordListResponse = z.infer<typeof KeywordListResponseSchema>;
+
+/** One rank check result. */
+export const RankingSnapshotSchema = z.object({
+  /** Start of the UTC check slot this result belongs to. */
+  slotStart: IsoDateSchema,
+  checkedAt: IsoDateSchema,
+  /** Position in the top results, or null when the domain wasn't found there. */
+  position: z.number().int().positive().nullable(),
+  /** The ranking URL, or null when not found. */
+  url: z.string().nullable(),
+});
+export type RankingSnapshot = z.infer<typeof RankingSnapshotSchema>;
+
+/**
+ * Query of `GET /api/keywords/:id/rankings`. `from` and `to` are optional ISO-8601 date-times
+ * with an explicit timezone (`Z` or an offset such as `+05:30`), so there is no guessing
+ * about local time. Both bounds are inclusive and apply to `checkedAt`; `from` must not be
+ * after `to`.
+ */
+export const RankingHistoryQuerySchema = z
+  .object({
+    from: z.iso
+      .datetime({ offset: true, error: 'from must be an ISO 8601 date-time with a timezone' })
+      .optional(),
+    to: z.iso
+      .datetime({ offset: true, error: 'to must be an ISO 8601 date-time with a timezone' })
+      .optional(),
+  })
+  .refine(({ from, to }) => !from || !to || Date.parse(from) <= Date.parse(to), {
+    message: 'from must not be after to',
+    path: ['from'],
+  });
+export type RankingHistoryQuery = z.infer<typeof RankingHistoryQuerySchema>;
+
+/** Response of `GET /api/keywords/:id/rankings`: newest first, at most RANKING_HISTORY_MAX. */
+export const RankingListResponseSchema = z.object({
+  items: z.array(RankingSnapshotSchema).max(RANKING_HISTORY_MAX),
+});
+export type RankingListResponse = z.infer<typeof RankingListResponseSchema>;

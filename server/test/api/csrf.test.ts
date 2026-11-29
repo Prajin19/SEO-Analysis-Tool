@@ -30,6 +30,7 @@ describe('CSRF protection (Origin check + JSON-only bodies)', () => {
     mongo = await startMemoryMongo();
     await ensureUserIndexes(mongo.db);
     app = createApp({
+      enqueueRankCheck: null, // rank tracking is not part of these tests
       db: mongo.db,
       http: unusedHttp,
       session: TEST_SESSION,

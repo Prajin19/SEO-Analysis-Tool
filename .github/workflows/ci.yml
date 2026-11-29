@@ -11,6 +11,18 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
+    # A throwaway local Redis for the tests that need one (queue, worker, SERP cache). Tests
+    # never use Upstash or any shared Redis; they refuse non-local URLs.
+    services:
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
 
@@ -33,3 +45,5 @@ jobs:
 
       - name: Tests
         run: npm test
+        env:
+          TEST_REDIS_URL: redis://127.0.0.1:6379

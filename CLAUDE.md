@@ -19,7 +19,10 @@ TypeScript everywhere (strict). npm workspaces: `shared/` (Zod schemas + types),
 ## Commands
 
 - `npm run lint` · `npm run format:check` · `npm run typecheck` · `npm test` (run all before handing work back)
-- `npm run dev -w server` — run the server with reload
+- Redis-backed tests run only with `TEST_REDIS_URL=redis://127.0.0.1:6379` (a local Redis,
+  e.g. `docker run --rm -d -p 127.0.0.1:6379:6379 redis:7`); run the suite with it before
+  handing back rank/queue work.
+- `npm run dev -w server` — run the server with reload (needs Redis and a replica-set MongoDB)
 - `npm run db:setup -w server` — create collections/indexes (idempotent)
 
 ## Architecture rules
@@ -33,10 +36,10 @@ TypeScript everywhere (strict). npm workspaces: `shared/` (Zod schemas + types),
 - SEO metrics are computed deterministically in code. Gemini only interprets computed
   metrics and must return schema-validated JSON; a rules-based fallback always exists.
 - Scan status and report status are separate; metrics must stay available if the AI fails.
-- `rankings` is append-only, with one row per keyword per 6-hour UTC slot (00/06/12/18).
-  Duplicates are prevented by the unique `runId` index plus the claim/retry logic in the
-  rank worker. `runId = rank:{keywordId}:{slotStart}` (`yyyy-mm-ddTHH`, e.g.
-  `rank:665f1c…:2026-11-27T06`). Rules:
+- `rankings` is append-only, with one row per keyword per UTC check slot (6-hour slots by
+  default: 00/06/12/18). Duplicates are prevented by the unique `runId` index plus the lease
+  and retry logic in the rank worker. `runId = rank:{keywordId}:{slotStart}`
+  (`yyyy-mm-ddTHH`, e.g. `rank:665f1c…:2026-11-27T06`). Rules:
   - Generate the runId **once, when the job is enqueued**, and store it in the BullMQ job data
     (`{ keywordId, runId, slotStart }`). The worker never recomputes it from the clock; retries
     reuse it, even after a slot boundary.
@@ -48,24 +51,36 @@ TypeScript everywhere (strict). npm workspaces: `shared/` (Zod schemas + types),
     guaranteed maximum**: Render sleep and GitHub Actions delays can exceed it. A retry after
     its slot has ended may only finish from the cached response. If the cache has expired,
     it skips with **no Serper request**.
-  - Claims are **owner-only, atomic leases**:
+  - Claims are **owner-only, atomic, fenced leases** (`keywordRepository.ts`):
     - Acquire with a single `findOneAndUpdate`, never a read followed by an update. Success
-      means a document was returned. Acquire only if the keyword is unclaimed, already claimed
-      by the same runId, or stale.
+      means a document was returned. Acquire only if the keyword is due (or already claimed by
+      the same runId) **and** unclaimed, claimed by the same runId, or stale. Every acquire,
+      including a retry of the same run, writes a **new random `claimToken`**.
     - A claim is **stale only when `claimedAt < now − 15 min`**. `claimedAt` is set to `now` on
       every acquire and every renewal.
-    - Renew (`updateOne({ _id, claimRunId: runId }, { $set: { claimedAt: now } })`) right
-      before the Serper call and the insert. If the renewal matches nothing, the claim was
-      lost: stop with no Serper call and no insert. Jobs have a hard timeout well below 15 min.
-    - Release only with `updateOne({ _id, claimRunId: runId }, …)`, so a job can never release
-      another worker's active claim.
+    - Renew (`updateOne({ _id, claimRunId, claimToken }, { $set: { claimedAt: now } })`) right
+      before the Serper call and before the commit. If the renewal matches nothing, the claim
+      was lost: stop with no Serper call and no write. A run has a ~2 min time budget, checked
+      before the Serper call and before the commit (well below 15 min).
+    - Release only with `updateOne({ _id, claimRunId, claimToken }, …)`, so a job can never
+      release another attempt's lease.
     - Reconcile clears a stale claim only with an exact compare-and-clear on the observed
-      `claimRunId` **and** `claimedAt` (plus `claimedAt < cutoff`).
+      `claimRunId`, `claimToken` **and** `claimedAt` (plus `claimedAt < cutoff`).
+  - **Commit in one transaction** (`rankRunCommit.ts`; MongoDB must be a replica set): the
+    fenced keyword completion runs first and requires the current token and a lease that is
+    live at the time of **that transaction attempt** (read the clock inside the callback, which
+    the driver may retry); then the snapshot insert. Never insert a snapshot outside this
+    transaction: the unique `runId` alone doesn't establish lease ownership.
+  - Serper is called only through `serpStore.getOrFetch` (cache → single-flight lock → daily
+    credit cap `SERPER_DAILY_CAP` → Serper → cache), never directly from the worker.
   - The next due time is the **next UTC slot boundary** (slotStart + interval), never
     `now + interval`, so late checks don't drift.
   - Two ticks in the same slot must produce one ranking row.
   - A slot that's missed entirely is skipped, never backfilled.
-  - The interval comes from `RANK_CHECK_INTERVAL_HOURS` (default 6, must divide 24).
+  - The interval comes from `RANK_CHECK_INTERVAL_HOURS`: 6 (default), 8, 12 or 24 (divides 24,
+    at most 4 checks a day).
+  - Every Redis key the rank code writes must be prefixable for tests; tests use only a local
+    Redis via `TEST_REDIS_URL`, never Upstash.
 
 ## Code style
 
