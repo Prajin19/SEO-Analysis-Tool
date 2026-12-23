@@ -383,7 +383,7 @@ transactions on a replica set, and a single member is enough.
 
 - Pages are read as HTML, without running JavaScript, so content rendered in the browser isn't seen.
 - Rankings cover the top 10 organic results, and speed is measured from the server, not by real visitors.
-- The AI path is tested with a stand-in for Gemini. The quality of live model answers hasn't been evaluated.
+- The automated tests use a stand-in for Gemini. One live check, on a single public page with `gemini-3.5-flash-lite`, passed both gates and matched the scan's findings. Answer quality across many pages hasn't been evaluated.
 - Scans run inside the request, and rate limits live in memory, so it is meant to run as one server process.
 - Logging out clears the cookie, but a copied session token stays valid until it expires (7 days).
 - The Compose setup is for local use. A public deployment needs HTTPS and production settings.
