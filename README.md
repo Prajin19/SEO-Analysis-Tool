@@ -17,6 +17,10 @@
   <a href="https://github.com/Prajin19/SEO-Analysis-Tool/actions/workflows/ci.yml"><img alt="CI status" src="https://github.com/Prajin19/SEO-Analysis-Tool/actions/workflows/ci.yml/badge.svg" /></a>
 </p>
 
+<p align="center">
+  <b><a href="https://prajin19-seo-analyzer.vercel.app">Open the live app</a></b> &nbsp;·&nbsp; create an account, then scan any public page
+</p>
+
 <sub>1,252 tests, 29 documented design decisions and 1 command to run it</sub>
 
 > **Featured snippet**
@@ -384,7 +388,7 @@ transactions on a replica set, and a single member is enough.
 - Pages are read as HTML, without running JavaScript, so content rendered in the browser isn't seen.
 - Rankings cover the top 10 organic results, and speed is measured from the server, not by real visitors.
 - The automated tests use a stand-in for Gemini. One live check, on a single public page with `gemini-3.5-flash-lite`, passed both gates and matched the scan's findings. Answer quality across many pages hasn't been evaluated.
-- Scans run inside the request, and rate limits live in memory, so it is meant to run as one server process.
+- Outside Vercel, rate limits live in memory, so it is meant to run as one server process. On Vercel they are shared through Redis.
 - Logging out clears the cookie, but a copied session token stays valid until it expires (7 days).
 - On Vercel's free plan, rankings are checked once a day instead of every 6 hours ([decision 029](docs/decisions.md)). The Compose setup is for local use.
 

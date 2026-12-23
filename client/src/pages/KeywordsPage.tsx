@@ -29,8 +29,8 @@ export function KeywordsPage() {
     <>
       <h1>Keywords</h1>
       <p className="muted">
-        Rankings are checked on a fixed UTC schedule (every 6 hours by default: 00, 06, 12 and 18
-        UTC). Times below are shown in your time zone ({timeZone}).
+        Rankings are checked on a fixed UTC schedule; each keyword shows when its next check is due.
+        Times below are shown in your time zone ({timeZone}).
       </p>
       {keywords.isPending ? (
         <LoadingState label="Loading keywords…" />

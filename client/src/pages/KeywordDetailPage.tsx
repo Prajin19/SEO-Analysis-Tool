@@ -119,7 +119,7 @@ export function KeywordDetailPage() {
         <ErrorState error={rankings.error} onRetry={() => void rankings.refetch()} />
       ) : rankings.data.length === 0 ? (
         <EmptyState title={fromDay || toDay ? 'No checks in this date range' : 'No checks yet'}>
-          <p>The first check runs right after a keyword is added, then on the 6-hour schedule.</p>
+          <p>The first check runs right after a keyword is added, then on a fixed schedule.</p>
         </EmptyState>
       ) : (
         <>
