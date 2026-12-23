@@ -7,6 +7,7 @@ import { createRankingRepository } from '../models/rankingRepository.js';
 import { createRankRunCommitter } from '../models/rankRunCommit.js';
 import { createSerperClient, type SerperClient } from '../rank/serperClient.js';
 import { createSerpStore, type SerpStoreOptions } from '../rank/serpStore.js';
+import { createDrainer } from './drain.js';
 import { closeRedis, connectRedis, createRedis } from './redis.js';
 import { createRankQueue, enqueueDue, enqueueKeyword, upsertTickScheduler } from './rankQueue.js';
 import { createRankWorker } from './rankWorker.js';
@@ -21,6 +22,9 @@ import { createRankWorker } from './rankWorker.js';
  * 2. `start()`: start the worker, create/update the tick scheduler (every slot boundary
  *    + 5 min), and tick once now, so keywords that became due while the process was down
  *    (e.g. asleep on Render's free tier) are picked up straight away.
+ *
+ * On Vercel nothing runs between requests, so `start()` is never called there: `drain()` runs the
+ * worker only until the queue is empty (see drain.ts).
  *
  * Shutdown, also in two phases:
  * - `stopWorker(deadline)`: stop taking new jobs and wait for active ones until the
@@ -56,6 +60,8 @@ export interface ConnectedRanking {
   readonly queue: Queue;
   /** Starts the worker and the scheduler, and ticks once. */
   start(): Promise<void>;
+  /** Instead of start(): runs the worker until the queue is empty, then closes it. */
+  drain(): Promise<void>;
   /** Runs one tick now. Returns how many keywords were due. */
   tick(): Promise<number>;
   /** Enqueues one keyword's check for the current slot (e.g. right after it is created). */
@@ -142,18 +148,30 @@ export async function connectRanking({
   const tick = () =>
     enqueueDue({ queue: openQueue, keywords, intervalHours, now: now(), backoffMs });
 
+  const openWorker = () =>
+    createRankWorker({
+      connection: workerRedis,
+      handler: {
+        run: { keywords, commit, serp, serper, intervalHours, now, logError },
+        enqueue: tick,
+        log,
+      },
+      logError,
+      workerOptions: { ...workerOptions, ...(keyPrefix ? { prefix: keyPrefix } : {}) },
+    });
+
   let worker: Worker | undefined;
   let workerStopping: Promise<{ jobsCutOff: boolean }> | undefined;
   let closing: Promise<void> | undefined;
 
   async function stopWorker(deadline: number): Promise<{ jobsCutOff: boolean }> {
     if (!worker) return { jobsCutOff: false };
-    const openWorker = worker;
+    const running = worker;
     // pause(false) stops fetching new jobs and resolves once the active ones finish. (A
     // graceful close() can't be turned into a forced one later, hence pause first.)
-    const finished = await beforeDeadline(openWorker.pause(false), deadline).catch(() => false);
+    const finished = await beforeDeadline(running.pause(false), deadline).catch(() => false);
     if (!finished) log('Rank job(s) still running at the shutdown deadline; cutting them off');
-    await openWorker
+    await running
       .close(!finished)
       .catch((err: unknown) => logError('Closing the rank worker failed', err));
     return { jobsCutOff: !finished };
@@ -170,20 +188,12 @@ export async function connectRanking({
   return {
     queue: openQueue,
     tick,
+    drain: createDrainer({ queue: openQueue, openWorker, log }),
     enqueueKeyword: (keywordId) =>
       enqueueKeyword({ queue: openQueue, keywordId, intervalHours, now: now(), backoffMs }),
 
     async start() {
-      worker = createRankWorker({
-        connection: workerRedis,
-        handler: {
-          run: { keywords, commit, serp, serper, intervalHours, now, logError },
-          enqueue: tick,
-          log,
-        },
-        logError,
-        workerOptions: { ...workerOptions, ...(keyPrefix ? { prefix: keyPrefix } : {}) },
-      });
+      worker = openWorker();
       await worker.waitUntilReady();
       await upsertTickScheduler(openQueue, intervalHours);
       const due = await tick();

@@ -84,9 +84,10 @@ export interface ScanRepository {
   list(owner: Owner, options: ListOptions): Promise<ScanPage>;
   /**
    * SYSTEM TASK, not owner-scoped: marks every scan still `running`, for every user, as
-   * failed. Used only by interrupted-scan cleanup at startup. Returns how many changed.
+   * failed. Used only by interrupted-scan cleanup. Returns how many changed.
+   * `startedBefore` limits it to older scans, for hosts where another process may be scanning.
    */
-  failAllRunningScans(error: ScanError): Promise<number>;
+  failAllRunningScans(error: ScanError, startedBefore?: Date): Promise<number>;
 
   // --- Report lifecycle (Milestone 6). The worker isn't acting for a user, so these take no
   // owner; the job only ever carries the id of a scan the API created for its owner. ---------
@@ -185,9 +186,12 @@ export function createScanRepository(
       return { items, nextCursor: hasMore ? (items.at(-1)?._id ?? null) : null };
     },
 
-    async failAllRunningScans(error) {
+    async failAllRunningScans(error, startedBefore) {
       const { modifiedCount } = await scans.updateMany(
-        { scanStatus: 'running' },
+        {
+          scanStatus: 'running',
+          ...(startedBefore ? { startedAt: { $lt: startedBefore } } : {}),
+        },
         { $set: { scanStatus: 'failed', scanError: error, result: null, completedAt: now() } },
       );
       return modifiedCount;

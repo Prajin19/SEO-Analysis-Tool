@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "@seo/shared": "^0.0.0",
+    "@vercel/functions": "^4.0.7",
     "bcryptjs": "^3.0.3",
     "bullmq": "^5.81.6",
     "cheerio": "^1.2.0",
@@ -26,6 +27,7 @@
     "ipaddr.js": "^2.5.0",
     "jose": "^6.2.18",
     "mongodb": "^7.9.1",
+    "rate-limit-redis": "^6.0.2",
     "undici": "8.14.0",
     "zod": "^4.6.7"
   },

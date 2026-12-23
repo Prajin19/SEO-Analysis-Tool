@@ -1,13 +1,43 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "framework": "vite",
-  "installCommand": "npm ci --workspace=client --workspace=shared --include-workspace-root --no-audit --no-fund",
-  "buildCommand": "npm run build -w client",
-  "outputDirectory": "client/dist",
+  "regions": ["bom1"],
+  "services": {
+    "web": {
+      "root": "client/",
+      "framework": "vite",
+      "buildCommand": "npm run build",
+      "outputDirectory": "dist",
+      "rewrites": [
+        {
+          "source": "/((?!assets/).*)",
+          "destination": "/index.html"
+        }
+      ]
+    },
+    "api": {
+      "root": "server/",
+      "framework": "express",
+      "entrypoint": "src/vercel.ts"
+    }
+  },
   "rewrites": [
     {
-      "source": "/((?!api/|assets/).*)",
-      "destination": "/index.html"
+      "source": "/api/(.*)",
+      "destination": {
+        "service": "api"
+      }
+    },
+    {
+      "source": "/(.*)",
+      "destination": {
+        "service": "web"
+      }
+    }
+  ],
+  "crons": [
+    {
+      "path": "/api/cron/daily",
+      "schedule": "0 1 * * *"
     }
   ],
   "headers": [

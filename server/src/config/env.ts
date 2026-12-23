@@ -176,6 +176,11 @@ const AppOriginsSchema = z
   .transform((origins) => [...new Set(origins)]);
 
 // ---------------------------------------------------------------------------------------------
+/** What Vercel sends as `Authorization: Bearer …` when it calls the daily endpoint. */
+const CronSecretSchema = z
+  .string({ error: 'CRON_SECRET is required on Vercel (see docs/REFERENCE.md)' })
+  .regex(/^[A-Za-z0-9_-]{32,}$/, 'CRON_SECRET must be at least 32 letters, digits, - or _');
+
 // Rank tracking (Milestone 5). The API server runs the ranking worker, so REDIS_URL and
 // SERPER_API_KEY are required. An empty value (e.g. `REDIS_URL=` copied from .env.example)
 // counts as "not set", so it gets the "is required" message rather than a format error.
@@ -317,6 +322,19 @@ export const serverEnvSchema = envSchema
   });
 
 export type ServerEnv = z.infer<typeof serverEnvSchema>;
+
+/** The server on Vercel: the same settings plus the secret for the daily endpoint. */
+export const vercelEnvSchema = serverEnvSchema.and(z.object({ CRON_SECRET: CronSecretSchema }));
+
+export type VercelEnv = z.infer<typeof vercelEnvSchema>;
+
+/**
+ * Validates the settings on Vercel. NODE_ENV is always production there (Secure cookies, TLS
+ * Redis, https origins), whatever the dashboard says.
+ */
+export function parseVercelEnv(source: Record<string, string | undefined>): VercelEnv {
+  return parseWith(vercelEnvSchema, { ...source, NODE_ENV: 'production' });
+}
 
 /** Validates the API server's configuration (base settings plus auth and proxy settings). */
 export function parseServerEnv(source: Record<string, string | undefined>): ServerEnv {

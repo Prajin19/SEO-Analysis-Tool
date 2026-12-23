@@ -87,10 +87,11 @@ export interface MongoConnection {
 export async function connectMongo(
   uri: string,
   dbName: string,
-  options: { serverSelectionTimeoutMS?: number } = {},
+  options: { serverSelectionTimeoutMS?: number; maxIdleTimeMS?: number } = {},
 ): Promise<MongoConnection> {
   const client = new MongoClient(uri, {
     serverSelectionTimeoutMS: options.serverSelectionTimeoutMS ?? 10_000,
+    ...(options.maxIdleTimeMS ? { maxIdleTimeMS: options.maxIdleTimeMS } : {}),
   });
   try {
     await client.connect();

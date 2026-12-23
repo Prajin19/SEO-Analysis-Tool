@@ -22,6 +22,7 @@ import {
   type ProcessReportDeps,
   type ReportJobOutcome,
 } from '../report/generateReport.js';
+import { createDrainer } from './drain.js';
 import { closeRedis, connectRedis, createRedis } from './redis.js';
 
 /**
@@ -142,6 +143,10 @@ export interface ConnectedReports {
   readonly queue: Queue;
   /** Queues the report job for a scan. Adding it twice is harmless. */
   enqueue(scanId: ObjectId): Promise<void>;
+  /** Queues every report still open (a crash, or Redis briefly unreachable). Returns how many. */
+  requeueOpen(): Promise<number>;
+  /** Instead of start(), on Vercel: runs the worker until the queue is empty, then closes it. */
+  drain(): Promise<void>;
   /** Starts the worker and re-queues reports left open by a previous run. */
   start(): Promise<void>;
   /** Stops taking new jobs and waits for the active one until `deadline` (epoch ms). */
@@ -213,23 +218,45 @@ export async function connectReports({
     await openQueue.add(REPORT_JOB, data, { ...opts, jobId: reportJobId(hex) });
   }
 
+  async function requeueOpen(): Promise<number> {
+    const open = await scans.findOpenReports(RESUME_LIMIT);
+    for (const scanId of open) await enqueue(scanId);
+    return open.length;
+  }
+
+  function openWorker(): Worker {
+    const opened = new Worker(
+      REPORT_QUEUE_NAME,
+      (job) => handleReportJob(job, { report: reportDeps, log }),
+      {
+        ...REPORT_WORKER_DEFAULTS,
+        ...workerOptions,
+        connection: workerRedis,
+        ...(keyPrefix ? { prefix: keyPrefix } : {}),
+      },
+    );
+    opened.on('failed', (job, err) => logError(`Report job ${job?.id ?? '(unknown)'} failed`, err));
+    opened.on('error', (err) => logError('Report worker error', err));
+    return opened;
+  }
+
   let worker: Worker | undefined;
   let stopping: Promise<void> | undefined;
   let closing: Promise<void> | undefined;
 
   async function stopWorker(deadline: number): Promise<void> {
     if (!worker) return;
-    const openWorker = worker;
+    const running = worker;
     let timer: NodeJS.Timeout | undefined;
     const finished = await Promise.race([
-      openWorker.pause(false).then(() => true),
+      running.pause(false).then(() => true),
       new Promise<boolean>((resolve) => {
         timer = setTimeout(() => resolve(false), Math.max(0, deadline - Date.now()));
       }),
     ]).catch(() => false);
     clearTimeout(timer);
     // A job cut off here stays `generating`; the next startup re-queues it.
-    await openWorker
+    await running
       .close(!finished)
       .catch((err: unknown) => logError('Closing the report worker failed', err));
   }
@@ -237,29 +264,17 @@ export async function connectReports({
   return {
     queue: openQueue,
     enqueue,
+    requeueOpen,
+    drain: createDrainer({ queue: openQueue, openWorker, log }),
     async start() {
-      worker = new Worker(
-        REPORT_QUEUE_NAME,
-        (job) => handleReportJob(job, { report: reportDeps, log }),
-        {
-          ...REPORT_WORKER_DEFAULTS,
-          ...workerOptions,
-          connection: workerRedis,
-          ...(keyPrefix ? { prefix: keyPrefix } : {}),
-        },
-      );
-      worker.on('failed', (job, err) =>
-        logError(`Report job ${job?.id ?? '(unknown)'} failed`, err),
-      );
-      worker.on('error', (err) => logError('Report worker error', err));
+      worker = openWorker();
       await worker.waitUntilReady();
 
-      const open = await scans.findOpenReports(RESUME_LIMIT);
-      for (const scanId of open) await enqueue(scanId);
+      const open = await requeueOpen();
       const mode = geminiConfig
         ? `AI model ${geminiConfig.model}, at most ${dailyCap} calls a day`
         : 'AI disabled (no GEMINI_API_KEY): rules-based reports only';
-      log(`Reports started (${mode}; ${open.length} open report(s) queued)`);
+      log(`Reports started (${mode}; ${open} open report(s) queued)`);
     },
     stopWorker: (deadline) => (stopping ??= stopWorker(deadline)),
     close: () =>

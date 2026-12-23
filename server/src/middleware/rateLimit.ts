@@ -1,12 +1,12 @@
 import type { Request, RequestHandler } from 'express';
-import { rateLimit, type Options } from 'express-rate-limit';
+import { rateLimit, type Options, type Store } from 'express-rate-limit';
 import { AppError } from '../lib/errors.js';
 import { authenticatedUser } from './requireAuth.js';
 
 /**
- * Rate limits, with the library's default in-memory store. Counts live in this process
- * only: they reset when it restarts and aren't shared between processes. A shared Redis
- * store can replace this once the app runs on more than one process.
+ * Rate limits. By default counts live in this process's memory: they reset when it restarts
+ * and aren't shared. Where several processes serve the app (Vercel), pass a `RateLimitStore`
+ * backed by Redis, so the limits hold across all of them.
  *
  * - **Login and register: 10 attempts per 15 minutes per client IP, shared by both
  *   endpoints.** Every attempt counts, successful or not. This slows down password guessing
@@ -38,9 +38,13 @@ export const DEFAULT_RATE_LIMITS: RateLimitConfig = {
   scanWindowMs: 60 * 60 * 1000,
 };
 
+/** Creates the shared store for one limiter; `name` keeps the limiters' counts apart. */
+export type RateLimitStore = (name: string) => Store;
+
 function limiter(
   limit: number,
   windowMs: number,
+  store: Store | undefined,
   keyGenerator?: Options['keyGenerator'],
 ): RequestHandler {
   return rateLimit({
@@ -48,6 +52,7 @@ function limiter(
     windowMs,
     standardHeaders: 'draft-8', // RateLimit-Policy / RateLimit
     legacyHeaders: false, // no X-RateLimit-*
+    ...(store ? { store } : {}),
     ...(keyGenerator ? { keyGenerator } : {}),
     handler: (req, res, next) => {
       // Set by express-rate-limit before calling the handler (not in Express's own types).
@@ -63,13 +68,23 @@ function limiter(
 }
 
 /** One shared limiter for both login and register (per client IP). */
-export function createAuthRateLimit(config: RateLimitConfig): RequestHandler {
-  return limiter(config.authAttempts, config.authWindowMs);
+export function createAuthRateLimit(
+  config: RateLimitConfig,
+  store?: RateLimitStore,
+): RequestHandler {
+  return limiter(config.authAttempts, config.authWindowMs, store?.('auth'));
 }
 
-/** Scan creation limiter (per logged-in user). Must be mounted after requireAuth. */
-export function createScanRateLimit(config: RateLimitConfig): RequestHandler {
-  return limiter(config.scanCreations, config.scanWindowMs, (_req, res) =>
+/**
+ * Creation limiter (per logged-in user), used for scans and, with its own counter, keywords.
+ * Must be mounted after requireAuth.
+ */
+export function createCreationRateLimit(
+  name: 'scans' | 'keywords',
+  config: RateLimitConfig,
+  store?: RateLimitStore,
+): RequestHandler {
+  return limiter(config.scanCreations, config.scanWindowMs, store?.(name), (_req, res) =>
     authenticatedUser(res)._id.toHexString(),
   );
 }

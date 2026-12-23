@@ -2,6 +2,7 @@ import cookieParser from 'cookie-parser';
 import express, { type Express } from 'express';
 import type { Db } from 'mongodb';
 import { createAuthController } from './controllers/authController.js';
+import { createCronController, type CronOptions } from './controllers/cronController.js';
 import { createHealthController } from './controllers/healthController.js';
 import { createKeywordsController } from './controllers/keywordsController.js';
 import { createScansController } from './controllers/scansController.js';
@@ -12,9 +13,10 @@ import { createCsrfProtection } from './middleware/csrf.js';
 import { createErrorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import {
   createAuthRateLimit,
-  createScanRateLimit,
+  createCreationRateLimit,
   DEFAULT_RATE_LIMITS,
   type RateLimitConfig,
+  type RateLimitStore,
 } from './middleware/rateLimit.js';
 import { createRequireAuth } from './middleware/requireAuth.js';
 import { createKeywordRepository } from './models/keywordRepository.js';
@@ -23,6 +25,7 @@ import { createScanRepository } from './models/scanRepository.js';
 import { createUserRepository } from './models/userRepository.js';
 import type { SafeHttpClient } from './net/safeHttp.js';
 import { createAuthRouter } from './routes/auth.js';
+import { createCronRouter } from './routes/cron.js';
 import { createHealthRouter } from './routes/health.js';
 import { createKeywordsRouter } from './routes/keywords.js';
 import { createScansRouter } from './routes/scans.js';
@@ -50,6 +53,10 @@ export interface AppDeps {
   trustProxy?: number;
   /** Rate limits; tests may raise or lower them. Default: the production limits. */
   rateLimits?: Partial<RateLimitConfig>;
+  /** Shares rate-limit counts between processes. Default: this process's memory. */
+  rateLimitStore?: RateLimitStore;
+  /** The daily maintenance endpoint, for hosts that can't run a timer. Default: no endpoint. */
+  cron?: CronOptions;
   /** Override the scanner (tests only); defaults to the real runScan(). */
   scan?: ScanFunction;
   /** bcrypt work factor (tests only, to stay fast); defaults to the production cost. */
@@ -80,6 +87,8 @@ export function createApp({
   allowedOrigins,
   trustProxy = 0,
   rateLimits,
+  rateLimitStore,
+  cron,
   scan,
   bcryptCost,
   logError = logErrorRedacted,
@@ -123,12 +132,16 @@ export function createApp({
     createAuthRouter(
       createAuthController(authService, session),
       requireAuth,
-      createAuthRateLimit(limits),
+      createAuthRateLimit(limits, rateLimitStore),
     ),
   );
   app.use(
     '/api/scans',
-    createScansRouter(createScansController(scanService), requireAuth, createScanRateLimit(limits)),
+    createScansRouter(
+      createScansController(scanService),
+      requireAuth,
+      createCreationRateLimit('scans', limits, rateLimitStore),
+    ),
   );
   app.use(
     '/api/keywords',
@@ -138,9 +151,10 @@ export function createApp({
       // The same per-user rule as scan creation (10 per hour), with its own counter. This is
       // baseline abuse protection only: it does not by itself keep users from exhausting the
       // shared daily Serper cap (SERPER_DAILY_CAP), which is enforced separately.
-      createScanRateLimit(limits),
+      createCreationRateLimit('keywords', limits, rateLimitStore),
     ),
   );
+  if (cron) app.use('/api/cron', createCronRouter(createCronController(cron)));
 
   app.use(notFoundHandler);
   app.use(createErrorHandler(logError));
