@@ -471,7 +471,7 @@ settings are fixed in the Compose file.
 - **Anyone can run the app with one command**, and get the same versions of MongoDB, Redis and
   Node that it was tested with.
 - **Same origin, as in production.** nginx puts the app and the API on one origin, the same
-  arrangement the README recommends for production. The session cookie stays first-party, no
+  arrangement REFERENCE.md recommends for production. The session cookie stays first-party, no
   CORS is needed, and the CSRF Origin check works unchanged.
 - **Real client IPs for rate limits.** nginx overwrites `X-Forwarded-For` with the client's
   address, so with `TRUST_PROXY=1` the per-IP login limit sees the real client and can't be fooled.
