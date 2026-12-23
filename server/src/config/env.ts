@@ -64,7 +64,7 @@ export function parseEnv(source: Record<string, string | undefined>): Env {
 
 /**
  * Loads `server/.env` (if present) into process.env, then validates.
- * Real environment variables (e.g. set by Render in production) take precedence over the
+ * Real environment variables (e.g. set by the host in production) take precedence over the
  * file, because dotenv does not override variables that already exist.
  */
 export function loadEnv(): Env {
@@ -285,7 +285,7 @@ export const serverEnvSchema = envSchema
     /** Browser origins allowed to make state-changing requests (CSRF Origin check). */
     APP_ORIGINS: AppOriginsSchema,
     /**
-     * How many reverse proxies sit in front of the server (e.g. 1 on Render), so the client's
+     * How many reverse proxies sit in front of the server (e.g. 1 behind one proxy), so the client's
      * IP can be taken from X-Forwarded-For. 0 trusts no proxy. It is never "trust everything":
      * that would let any client spoof its IP and get around per-IP rate limits.
      */

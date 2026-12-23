@@ -21,7 +21,7 @@ import { createRankWorker } from './rankWorker.js';
  *    queue. Nothing is processed yet. Fails with REDIS_UNAVAILABLE, closing what it opened.
  * 2. `start()`: start the worker, create/update the tick scheduler (every slot boundary
  *    + 5 min), and tick once now, so keywords that became due while the process was down
- *    (e.g. asleep on Render's free tier) are picked up straight away.
+ *    (e.g. asleep on a free host) are picked up straight away.
  *
  * On Vercel nothing runs between requests, so `start()` is never called there: `drain()` runs the
  * worker only until the queue is empty (see drain.ts).

@@ -17,7 +17,7 @@
   <a href="https://github.com/Prajin19/SEO-Analysis-Tool/actions/workflows/ci.yml"><img alt="CI status" src="https://github.com/Prajin19/SEO-Analysis-Tool/actions/workflows/ci.yml/badge.svg" /></a>
 </p>
 
-<sub>1,232 tests, 28 documented design decisions and 1 command to run it</sub>
+<sub>1,252 tests, 29 documented design decisions and 1 command to run it</sub>
 
 > **Featured snippet**
 >
@@ -223,7 +223,7 @@ docs/     Reference, local setup guide and decision log
 | **3** | **One result per slot, even after a crash** | Fixed job ids, leases with fencing tokens, and a single transaction mean retries and restarts can't store a duplicate.                                                                                                                                                                         |
 | **4** | **A bill that can't run away**              | Paid calls go through a cache, a lock that lets one caller through, and an atomic daily cap.                                                                                                                                                                                                   |
 | **5** | **It admits what it doesn't know**          | Unverified links aren't called broken, missing rankings aren't drawn as numbers, and server timing isn't passed off as Core Web Vitals.                                                                                                                                                        |
-| **6** | **Every decision is written down**          | [28 decision records](docs/decisions.md) give the reason for each choice and the alternatives that were turned down.                                                                                                                                                                           |
+| **6** | **Every decision is written down**          | [29 decision records](docs/decisions.md) give the reason for each choice and the alternatives that were turned down.                                                                                                                                                                           |
 
 <details>
 <summary><b>Security at a glance</b></summary>
@@ -318,8 +318,8 @@ npm run scan -w server -- https://example.com
 
 |            |                                                                                                                     |
 | ---------- | ------------------------------------------------------------------------------------------------------------------- |
-| **1,232**  | automated tests (1,101 server, 131 client), all run on every push against a real Redis                              |
-| **12,900** | lines of test code for 12,600 lines of application code                                                             |
+| **1,252**  | automated tests (1,121 server, 131 client), all run on every push against a real Redis                              |
+| **13,200** | lines of test code for 13,100 lines of application code                                                             |
 | **0**      | real external services called by the tests                                                                          |
 | **2**      | CI jobs: one for lint, formatting, types and tests, and one that builds the Docker stack and tests it through nginx |
 
@@ -386,7 +386,7 @@ transactions on a replica set, and a single member is enough.
 - The automated tests use a stand-in for Gemini. One live check, on a single public page with `gemini-3.5-flash-lite`, passed both gates and matched the scan's findings. Answer quality across many pages hasn't been evaluated.
 - Scans run inside the request, and rate limits live in memory, so it is meant to run as one server process.
 - Logging out clears the cookie, but a copied session token stays valid until it expires (7 days).
-- The Compose setup is for local use. A public deployment needs HTTPS and production settings.
+- On Vercel's free plan, rankings are checked once a day instead of every 6 hours ([decision 029](docs/decisions.md)). The Compose setup is for local use.
 
 </details>
 

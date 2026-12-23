@@ -700,25 +700,37 @@ average. Closer than that, dots cover the line they mark, so only the line is dr
 - Smaller dots: they still merge at 200 checks on a phone.
 - A sideways-scrolling chart: keeps every dot, but hides the overall trend.
 
-## 028: Web pages on Vercel, server on Render
+## 028: Web pages on Vercel, server on Render (replaced by 029)
 
-**Decision:** Vercel serves the built React app and forwards `/api` to the server on Render
-(`vercel.json`, `render.yaml`). Data stays in Atlas, and jobs use a hosted Redis (Upstash).
+**Decision:** Vercel was to serve the React app and forward `/api` to a server on Render, because the
+workers for rank checks and reports need a process that stays up. The server was never deployed
+there. Using one host turned out to be possible, so decision 029 replaces this one.
 
-- **Why not Vercel for everything:** the server runs background workers for rank checks and reports.
-  They need a process that stays up, and Vercel runs code only when a request arrives.
-- **Why forward `/api` instead of calling Render directly:** the browser sees one origin, as with
-  nginx locally. The session cookie stays first-party and no CORS is needed.
-- **Separate data and low caps:** the live site uses its own database name, 10 Serper and 20 Gemini
-  calls a day, and one rank check per keyword a day, because anyone who registers shares them.
-- **Secrets** are typed into Render's dashboard and never stored in the repository.
+## 029: Everything on Vercel, with workers on demand
 
-**Costs we accept:** on Render's free plan the server sleeps after 15 idle minutes. The first request
-then takes about a minute, and a rank check is missed if the server sleeps through its whole slot.
+**Decision:** One Vercel project serves the web pages and the API (`vercel.json`). Vercel runs code
+only while a request is handled, so the background workers run on demand (`onDemand.ts`,
+`queue/drain.ts`):
+
+- **After a scan or a new keyword**, the job is queued as before. The queue's worker then runs until
+  the queue is empty and closes. Vercel's `waitUntil` keeps the process up after the response.
+- **Once a day**, Vercel calls `/api/cron/daily`, protected by a secret. It queues due rank checks and
+  any report left open, and runs them. The free plan allows one call a day, so the interval is 24 h.
+- **Several copies can run at once.** Rate limits are therefore counted in Redis, and a new copy marks
+  only scans older than 10 minutes as interrupted (a request ends after 5).
+
+**What didn't change:** the queues, job ids, retries, leases, the transaction and the daily caps. They
+already assumed that two workers can meet, so only the worker's lifetime is new. Locally and in
+Docker, the server still runs all the time and checks every 6 hours.
+
+**Costs we accept:** a job that outlives its time budget waits in Redis for the next scan, keyword or
+daily call. The database must accept connections from any address, because the free plan has no fixed
+ones, so its password is the main protection.
 
 **Alternatives considered:**
 
-- Everything on one paid server with Docker Compose: no sleeping, but a monthly bill and a machine
-  to maintain.
-- Rewriting the workers as Vercel scheduled functions: it would replace the queue, the leases and
-  their tests to suit one host.
+- A Vercel daemon (a worker that stays on): fewer code changes, but the free plan's memory allowance
+  lasts about 17 days a month, and daemons are in beta.
+- Running the jobs inside the request without a queue: simpler, but a crash would lose the job, and
+  retries and duplicate protection would have to be rebuilt.
+- A paid server with Docker Compose: no limits on running time, but a monthly bill.

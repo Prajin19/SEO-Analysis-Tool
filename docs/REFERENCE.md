@@ -114,22 +114,23 @@ All settings live in `server/.env` (git-ignored; never commit it). `server/.env.
 every variable with guidance. The server refuses to start with a missing or invalid value and
 names the variable, without printing its value.
 
-| Variable                    | Needed by              | Value                                                                           |
-| --------------------------- | ---------------------- | ------------------------------------------------------------------------------- |
-| `NODE_ENV`                  | everything             | `development`, `test` or `production`                                           |
-| `PORT`                      | API server             | default `4000`                                                                  |
-| `MONGODB_URI`               | API server, `db:setup` | Atlas connection string                                                         |
-| `MONGODB_DB_NAME`           | API server, `db:setup` | database name                                                                   |
-| `JWT_SECRET`                | API server only        | random, at least 32 bytes, base64url or hex (generate it: see below)            |
-| `APP_ORIGINS`               | API server only        | comma-separated **exact** origins allowed to send state-changing requests       |
-| `TRUST_PROXY`               | API server only        | number of reverse proxies in front of the server: `0` locally, `1` on Render    |
-| `REDIS_URL`                 | API server only        | `redis://localhost:6379` locally; `rediss://…` (TLS) required in production     |
-| `SERPER_API_KEY`            | API server only        | your Serper.dev API key                                                         |
-| `RANK_CHECK_INTERVAL_HOURS` | API server only        | hours between checks per keyword: `6` (default), `8`, `12` or `24`              |
-| `SERPER_DAILY_CAP`          | API server only        | most Serper calls per UTC day across the whole app, `1`–`10000` (default `50`)  |
-| `GEMINI_API_KEY`            | API server, optional   | Gemini API key; leave empty for rules-based reports only                        |
-| `GEMINI_MODEL`              | API server only        | Gemini model id (default `gemini-3.5-flash-lite`)                               |
-| `GEMINI_DAILY_CAP`          | API server only        | most Gemini calls per UTC day across the whole app, `1`–`10000` (default `200`) |
+| Variable                    | Needed by              | Value                                                                               |
+| --------------------------- | ---------------------- | ----------------------------------------------------------------------------------- |
+| `NODE_ENV`                  | everything             | `development`, `test` or `production`                                               |
+| `PORT`                      | API server             | default `4000`                                                                      |
+| `MONGODB_URI`               | API server, `db:setup` | Atlas connection string                                                             |
+| `MONGODB_DB_NAME`           | API server, `db:setup` | database name                                                                       |
+| `JWT_SECRET`                | API server only        | random, at least 32 bytes, base64url or hex (generate it: see below)                |
+| `APP_ORIGINS`               | API server only        | comma-separated **exact** origins allowed to send state-changing requests           |
+| `TRUST_PROXY`               | API server only        | number of reverse proxies in front of the server: `0` locally, `1` behind one proxy |
+| `REDIS_URL`                 | API server only        | `redis://localhost:6379` locally; `rediss://…` (TLS) required in production         |
+| `SERPER_API_KEY`            | API server only        | your Serper.dev API key                                                             |
+| `RANK_CHECK_INTERVAL_HOURS` | API server only        | hours between checks per keyword: `6` (default), `8`, `12` or `24`                  |
+| `SERPER_DAILY_CAP`          | API server only        | most Serper calls per UTC day across the whole app, `1`–`10000` (default `50`)      |
+| `GEMINI_API_KEY`            | API server, optional   | Gemini API key; leave empty for rules-based reports only                            |
+| `GEMINI_MODEL`              | API server only        | Gemini model id (default `gemini-3.5-flash-lite`)                                   |
+| `GEMINI_DAILY_CAP`          | API server only        | most Gemini calls per UTC day across the whole app, `1`–`10000` (default `200`)     |
+| `CRON_SECRET`               | Vercel only            | at least 32 letters, digits, `-` or `_`; protects the daily call                    |
 
 `db:setup` and the scan CLI don't need the API-only variables. The API server requires
 `REDIS_URL` and `SERPER_API_KEY`: it always runs the rank-check worker. An empty value (as
@@ -155,9 +156,9 @@ production. Matching is exact: `https://app.example.com` doesn't allow
 
 **`TRUST_PROXY`** tells the server how many proxies to trust when it works out a client's IP
 (used for per-IP rate limits). Use `TRUST_PROXY=0` for local development (no proxy), and
-`TRUST_PROXY=1` on Render (one proxy in front of the app). Never set it higher than the real
-number of proxies: clients could then fake their IP. Behind Render with `0`, every user would
-appear to share Render's IP and share a single login limit.
+`TRUST_PROXY=1` behind one proxy (on Vercel this is set in code). Never set it higher than the real
+number of proxies: clients could then fake their IP. Behind a proxy with `0`, every user would
+appear to share the proxy's IP and share a single login limit.
 
 **`REDIS_URL`** is the Redis that holds the job queue, the SERP cache and the daily request
 counter. Locally, use the Docker container above. In production (Upstash), use the TCP/TLS URL
@@ -413,13 +414,34 @@ one server process runs.
 > - A unique, freshly generated `JWT_SECRET` for production, set in the host's environment
 >   settings, not committed.
 > - `APP_ORIGINS` listing only your real frontend origin(s), all `https`.
-> - `TRUST_PROXY=1` on Render (one proxy), so rate limits see real client IPs.
+> - `TRUST_PROXY=1` behind one proxy, so rate limits see real client IPs.
 > - Atlas Network Access limited to the hosts that need it.
 > - `REDIS_URL` set to the Upstash `rediss://` (TLS) URL, and `SERPER_API_KEY`, both in the
 >   host's environment settings, not committed.
 > - `SERPER_DAILY_CAP` set to what you can afford to spend per day.
 >
-> Run a single server process, since rate-limit counts aren't shared between processes.
+> Outside Vercel, run a single server process, since rate-limit counts aren't shared between processes.
+
+## Deploying to Vercel
+
+`vercel.json` deploys the web pages and the API as one project (decision 029). Every push to `main`
+goes live. In the project's settings, under Environment Variables, set these for **Production**:
+
+| Variable                             | Value                                                                |
+| ------------------------------------ | -------------------------------------------------------------------- |
+| `APP_ORIGINS`                        | the site's address, e.g. `https://example.vercel.app`                |
+| `MONGODB_URI`, `MONGODB_DB_NAME`     | Atlas, with a database name of its own                               |
+| `REDIS_URL`                          | a hosted Redis, `rediss://…` (the Marketplace's Upstash integration) |
+| `JWT_SECRET`, `CRON_SECRET`          | two different new random values                                      |
+| `SERPER_API_KEY`, `SERPER_DAILY_CAP` | your key, and a low cap: everyone who registers shares it            |
+| `GEMINI_API_KEY`, `GEMINI_DAILY_CAP` | optional key, and a low cap                                          |
+
+Don't set `NODE_ENV`, `TRUST_PROXY` or `RANK_CHECK_INTERVAL_HOURS`: on Vercel they are always
+`production`, 1 and 24. Changed settings apply from the next deployment. If a setting is missing or
+wrong, every API call answers 503 `UNAVAILABLE` and the log names the setting, never its value.
+
+In Atlas, Network Access must allow `0.0.0.0/0`, because Vercel's free plan has no fixed addresses.
+Use a long random database password and a database user limited to this database.
 
 ## Reports
 

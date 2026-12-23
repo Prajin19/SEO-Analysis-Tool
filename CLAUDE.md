@@ -81,6 +81,10 @@ Router, added in Milestone 7).
   - A slot that's missed entirely is skipped, never backfilled.
   - The interval comes from `RANK_CHECK_INTERVAL_HOURS`: 6 (default), 8, 12 or 24 (divides 24,
     at most 4 checks a day).
+  - **Vercel (`vercel.ts` → `onDemand.ts`, decision 029):** nothing runs between requests and several
+    copies may run at once. Workers run only through `drain()`, never `start()`; the daily call
+    `/api/cron/daily` replaces the timer; the interval is always 24 h. Never keep state that must be
+    shared (such as rate limits) in process memory there.
   - Every Redis key the rank code writes must be prefixable for tests; tests use only a local
     Redis via `TEST_REDIS_URL`, never Upstash.
 
