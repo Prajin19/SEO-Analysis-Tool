@@ -55,6 +55,9 @@ services:
       # npm ci needs the registry. Build steps can't use the IPv6-enabled network below, so on an
       # IPv6-only internet connection they would have no way out; the host network works on both.
       network: host
+      # The builder refuses the host network unless it is granted explicitly.
+      entitlements:
+        - network.host
     env_file:
       - path: ./server/.env
         required: false
@@ -95,6 +98,9 @@ services:
       # npm ci needs the registry. Build steps can't use the IPv6-enabled network below, so on an
       # IPv6-only internet connection they would have no way out; the host network works on both.
       network: host
+      # The builder refuses the host network unless it is granted explicitly.
+      entitlements:
+        - network.host
     ports:
       - '127.0.0.1:8080:80'
     depends_on:
