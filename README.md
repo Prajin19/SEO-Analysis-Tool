@@ -150,45 +150,14 @@ they can be split later. Browser and server use the same Zod schemas and the sam
 The hard part of a scheduled job isn't running it. It's never running it twice, even when a server
 crashes halfway or two attempts overlap.
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant S as Scheduler
-    participant Q as BullMQ (Redis)
-    participant W as Rank worker
-    participant M as MongoDB
-    participant G as Serper.dev
+![Attempt A takes the lease and asks Serper, then stalls. Attempt B takes the lease with a new token, reuses the cached answer and saves it. When attempt A wakes up, its token is no longer valid and it saves nothing: one row for the slot.](docs/assets/rank-check.svg)
 
-    S->>Q: Add job for keyword + 6-hour slot (fixed id)
-    Note over Q: The same slot again? Nothing is added.
-    Q->>W: Run job
-    W->>M: Take the lease, write a new random token
-    W->>M: Renew the lease
-    alt Result already cached for this slot
-        W->>Q: Read the cached result
-    else Not cached, and under the daily cap
-        W->>G: Ask for the top 10 results
-        W->>Q: Cache the result for retries
-    end
-    W->>M: Transaction: still own the lease? Save position + next check
-    Note over M: A stale attempt fails the token check and saves nothing.
-```
+Every job has a fixed id per keyword and slot, so the scheduler can't queue the same check twice either.
+If the cached answer has expired by the time a late retry runs, the retry stops without paying again.
 
 ### How AI answers are kept honest
 
-```mermaid
-flowchart LR
-    A[Scan finished] --> B{Any issues, AI on,<br/>under the daily cap?}
-    B -- no --> R[Rules-based report]
-    B -- yes --> C[Send checks and score,<br/>never the HTML]
-    C --> D{Gemini answered?}
-    D -- "temporary error" --> T[Retry, up to<br/>3 attempts]
-    T --> C
-    D -- "no" --> R
-    D -- yes --> E{Valid schema and<br/>matches the findings?}
-    E -- no --> R
-    E -- yes --> F[AI report]
-```
+![The checks and score go to Gemini. Its answer must pass a schema gate and a findings gate to become the AI report. Any failure leads to the rules-based report.](docs/assets/ai-check.svg)
 
 "Matches the findings" means the AI may only write about sections that really have a problem, and can't
 leave out one that failed.
@@ -249,7 +218,7 @@ docs/     Reference, local setup guide and decision log
 
 |   #   | Result                                      | Why it matters                                                                                                                                                                                                                                                                                 |
 | :---: | ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **1** | **AI explains, code decides**               | The score is deterministic: the same page always gets the same number. AI answers are validated twice, and the app is fully usable without AI.                                                                                                                                                 |
+| **1** | **AI explains, code decides**               | The score is deterministic: the same measurements always give the same number. AI answers are validated twice, and the app is fully usable without AI.                                                                                                                                         |
 | **2** | **Safe to point at any URL**                | Fetching addresses chosen by strangers invites [SSRF attacks](https://owasp.org/www-community/attacks/Server_Side_Request_Forgery). The IP is checked at the moment of connecting, which defeats DNS rebinding, and again on every redirect. A lint rule stops scanner code from bypassing it. |
 | **3** | **One result per slot, even after a crash** | Fixed job ids, leases with fencing tokens, and a single transaction mean retries and restarts can't store a duplicate.                                                                                                                                                                         |
 | **4** | **A bill that can't run away**              | Paid calls go through a cache, a lock that lets one caller through, and an atomic daily cap.                                                                                                                                                                                                   |
@@ -354,9 +323,9 @@ npm run scan -w server -- https://example.com
 | **0**      | real external services called by the tests                                                                          |
 | **2**      | CI jobs: one for lint, formatting, types and tests, and one that builds the Docker stack and tests it through nginx |
 
-The tests cover what usually goes wrong in production: two workers racing for one job, a lease that
-expires halfway, a crash before the save, DNS answers that change between check and use, and AI answers
-that invent problems.
+The tests cover what usually goes wrong in production: ten workers racing for one job, a lease that
+expires halfway, a job cut off by a restart, website names that resolve to private addresses, and AI
+answers that invent problems.
 
 ```bash
 npm install
