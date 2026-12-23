@@ -1,0 +1,22 @@
+# Keep the build context small and, above all, free of secrets.
+
+# Secrets: never copied into an image (compose passes server/.env to the container at run time).
+**/.env
+**/.env.*
+!**/.env.example
+
+# Installed and built files are recreated inside the image.
+**/node_modules
+**/dist
+**/coverage
+**/*.tsbuildinfo
+
+# Not needed to build or run the app.
+.git
+.github
+.claude
+docs
+**/*.md
+**/*.log
+server/test
+client/test

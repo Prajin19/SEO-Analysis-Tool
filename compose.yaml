@@ -1,0 +1,113 @@
+# The whole app on one machine: docker compose up --build, then open http://localhost:8080
+#
+#   web    nginx: the built React app, and /api forwarded to the API   127.0.0.1:8080 (only port)
+#   api    Express API + background workers (rank checks, reports)     internal only
+#   mongo  MongoDB 8 as a one-member replica set (transactions need it) internal only
+#   redis  Redis 7 for BullMQ queues, caches and daily counters         internal only
+#
+# Secrets (JWT_SECRET, SERPER_API_KEY, optional GEMINI_API_KEY) come from server/.env, which is
+# never copied into an image. Connection settings below override whatever server/.env says, so
+# the API always talks to these containers. See decision 019 in docs/decisions.md.
+
+name: seo-analyzer
+
+services:
+  mongo:
+    image: mongo:8
+    command: ['--replSet', 'rs0', '--bind_ip_all']
+    volumes:
+      - mongo-data:/data/db
+    # Doubles as the replica-set initializer: the first run initiates rs0 (idempotent: later runs
+    # find it initiated), and the container is healthy only once this node is the writable primary.
+    healthcheck:
+      test:
+        - CMD
+        - mongosh
+        - --quiet
+        - --eval
+        - >-
+          try { rs.status() } catch (e) { rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: 'mongo:27017' }] }) };
+          quit(db.hello().isWritablePrimary ? 0 : 1)
+      interval: 5s
+      timeout: 10s
+      retries: 30
+      start_period: 10s
+    restart: unless-stopped
+
+  redis:
+    image: redis:7
+    # BullMQ needs Redis to keep its keys: append-only persistence, and refuse writes rather than
+    # silently evicting job data when memory is full.
+    command: ['redis-server', '--appendonly', 'yes', '--maxmemory-policy', 'noeviction']
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  api:
+    build:
+      context: .
+      target: api
+      # npm ci needs the registry. Build steps can't use the IPv6-enabled network below, so on an
+      # IPv6-only internet connection they would have no way out; the host network works on both.
+      network: host
+    env_file:
+      - path: ./server/.env
+        required: false
+    environment:
+      # Local stack over plain http: development keeps the session cookie usable without HTTPS
+      # (production mode would also demand a rediss:// TLS Redis). This is not a production setup.
+      NODE_ENV: development
+      PORT: '4000'
+      MONGODB_URI: mongodb://mongo:27017/?replicaSet=rs0
+      MONGODB_DB_NAME: seo_analyzer
+      REDIS_URL: redis://redis:6379
+      # The browser's origin is nginx's; exactly one proxy (nginx) sits in front of the API.
+      APP_ORIGINS: http://localhost:8080
+      TRUST_PROXY: '1'
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://localhost:4000/api/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    # The API waits up to 45 s for scans, rank checks and reports in progress when stopped.
+    stop_grace_period: 50s
+    restart: unless-stopped
+
+  web:
+    build:
+      context: .
+      target: web
+      # npm ci needs the registry. Build steps can't use the IPv6-enabled network below, so on an
+      # IPv6-only internet connection they would have no way out; the host network works on both.
+      network: host
+    ports:
+      - '127.0.0.1:8080:80'
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+networks:
+  default:
+    # IPv4 and IPv6. Without IPv6, containers on an IPv6-only internet connection can't reach
+    # anything outside (scanned pages, Serper, Gemini). Harmless on IPv4-only networks.
+    enable_ipv6: true
+
+volumes:
+  mongo-data:
+  redis-data:
