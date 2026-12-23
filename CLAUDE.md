@@ -14,7 +14,8 @@ non-trivial choice**, and keep code conventional and readable.
 ## Stack
 
 TypeScript everywhere (strict). npm workspaces: `shared/` (Zod schemas + types), `server/`
-(Node 24 + Express + MongoDB + BullMQ), `client/` (React + Vite, added in Milestone 7).
+(Node 24 + Express + MongoDB + BullMQ), `client/` (React 19 + Vite + TanStack Query + React
+Router, added in Milestone 7).
 
 ## Commands
 
@@ -24,6 +25,7 @@ TypeScript everywhere (strict). npm workspaces: `shared/` (Zod schemas + types),
   handing back rank/queue work.
 - `npm run dev -w server` — run the server with reload (needs Redis and a replica-set MongoDB)
 - `npm run db:setup -w server` — create collections/indexes (idempotent)
+- `npm run dev -w client` — the web app on http://localhost:5173 (proxies `/api` to port 4000)
 
 ## Architecture rules
 
@@ -88,3 +90,8 @@ TypeScript everywhere (strict). npm workspaces: `shared/` (Zod schemas + types),
   even though the source file is `.ts`.
 - Prettier formats; ESLint lints. Prefer small pure functions that are easy to unit-test.
 - Tests live in `server/test/**` and use Vitest.
+- **Client:** `moduleResolution: "Bundler"` (Vite resolves imports), so client imports have no
+  `.js` endings. All API calls go through `client/src/api/` (ESLint forbids `fetch` elsewhere);
+  responses are validated with the `@seo/shared` schemas, never redefined in the client. The
+  session is only the HttpOnly cookie: never store tokens in `localStorage`. Client tests live
+  in `client/test/**` (Vitest + React Testing Library + MSW; no real server).

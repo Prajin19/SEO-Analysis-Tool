@@ -10,10 +10,15 @@ rankings over time.
 - **Rank tracking:** scheduled, idempotent background jobs (BullMQ) query the Serper.dev SERP
   API every 6 hours (configurable) and store the ranking history for charting.
 
-> Status: **Milestone 5 (background jobs and rank tracking).** Users track up to 3 keywords;
-> a background worker checks each one's Google position once per 6-hour UTC slot through
-> Serper.dev and stores the history. Scans still run synchronously. AI reports and the web UI
-> arrive in later milestones.
+New here? Follow the step-by-step Windows guide: [docs/RUNNING_LOCALLY.md](docs/RUNNING_LOCALLY.md).
+
+> Status: **Milestones 6 and 7 (reports and web client).** A React web app covers the whole API:
+> register and log in, scan pages and see each result as an analytics dashboard (a 0–100 score,
+> a prioritized fix list and charts) or section by section, browse scan history, and track up to
+> 3 keywords with a ranking chart. After each scan, a background worker writes a report: Gemini
+> interprets the computed checks, and a rules-based report is used whenever the AI is not
+> configured, over its daily cap, failing, or returns an answer that fails validation. Another
+> worker checks each keyword's Google position once per 6-hour UTC slot through Serper.dev.
 
 ## Tech stack
 
@@ -23,12 +28,49 @@ Serper.dev · Cheerio / Playwright / Browserbase
 ## Repository layout
 
 ```
-shared/   Zod schemas and TypeScript types shared by server and client
+shared/   Zod schemas, TypeScript types and scan checks shared by server and client
 server/   API, workers, scanner, scripts, tests
+client/   React + Vite web app (src/) and its tests (test/)
 docs/     Decision log
 ```
 
-## Getting started
+## Quick start with Docker Compose
+
+Runs the whole app (MongoDB replica set, Redis, the API with its workers, and the web app) with
+one command. Needs only Docker and a `server/.env` with your secrets:
+
+```bash
+cp server/.env.example server/.env   # set JWT_SECRET and SERPER_API_KEY (GEMINI_API_KEY optional)
+docker compose up --build            # add -d to run it in the background
+```
+
+Then open **http://localhost:8080**. Stop it with `docker compose down` (your data is kept in
+Docker volumes) or `docker compose down -v` (deletes the data too).
+
+| Service | What it is                                                                    | Reachable at                       |
+| ------- | ----------------------------------------------------------------------------- | ---------------------------------- |
+| `web`   | nginx: the built React app, and `/api/*` forwarded to the API (one origin)    | http://localhost:8080 (local only) |
+| `api`   | the Express API with the rank-check and report workers                        | only inside Compose                |
+| `mongo` | MongoDB 8 as a one-member replica set `rs0` (transactions need a replica set) | only inside Compose                |
+| `redis` | Redis 7 with append-only persistence and `noeviction`, as BullMQ requires     | only inside Compose                |
+
+- **Configuration:** Compose reads `server/.env` for secrets, but always overrides the connection
+  settings (`MONGODB_URI`, `REDIS_URL`, `APP_ORIGINS=http://localhost:8080`, `TRUST_PROXY=1`,
+  `NODE_ENV=development`), so the API uses these containers whatever your `.env` says. The `.env`
+  file is never copied into an image (see `.dockerignore`).
+- **Start order:** health checks make the API wait for MongoDB (the health check also initiates
+  the replica set on first start) and Redis, and nginx wait for the API's `/api/health`.
+- **This is a local setup, not a production one.** It runs over plain http with
+  `NODE_ENV=development`; production needs HTTPS, `NODE_ENV=production` and a TLS Redis.
+- **IPv6:** the Compose network has IPv6 enabled, and image builds use the host network, so the
+  app also works on IPv6-only internet connections, where containers otherwise can't reach npm,
+  scanned pages, Serper or Gemini.
+- Because the database starts empty, nothing calls Serper until you add a keyword.
+- **CI** (the `docker` job in `.github/workflows/ci.yml`) builds both images on every push, starts
+  the stack with throwaway secrets, and checks `/api/health`, a deep link and the CSRF check
+  through nginx.
+
+## Getting started (without Docker for the app)
 
 Prerequisites: **Node.js 24 LTS**, plus:
 
@@ -77,8 +119,8 @@ Check them with `docker exec seo-mongo mongosh --quiet --eval "rs.status().membe
 
 ### Running the tests
 
-`npm test` needs no external services: MongoDB runs in memory, and tests never touch Atlas,
-Upstash or Serper. Tests that need a real Redis are skipped unless `TEST_REDIS_URL` points at a
+`npm test` needs no external services: MongoDB runs in memory, the client's tests mock the
+network with Mock Service Worker, and tests never touch Atlas, Upstash or Serper. Tests that need a real Redis are skipped unless `TEST_REDIS_URL` points at a
 **local** Redis (anything else is refused); CI provides one:
 
 ```bash
@@ -92,19 +134,22 @@ All settings live in `server/.env` (git-ignored; never commit it). `server/.env.
 every variable with guidance. The server refuses to start with a missing or invalid value and
 names the variable, without printing its value.
 
-| Variable                    | Needed by              | Value                                                                          |
-| --------------------------- | ---------------------- | ------------------------------------------------------------------------------ |
-| `NODE_ENV`                  | everything             | `development`, `test` or `production`                                          |
-| `PORT`                      | API server             | default `4000`                                                                 |
-| `MONGODB_URI`               | API server, `db:setup` | Atlas connection string                                                        |
-| `MONGODB_DB_NAME`           | API server, `db:setup` | database name                                                                  |
-| `JWT_SECRET`                | API server only        | random, at least 32 bytes, base64url or hex (generate it: see below)           |
-| `APP_ORIGINS`               | API server only        | comma-separated **exact** origins allowed to send state-changing requests      |
-| `TRUST_PROXY`               | API server only        | number of reverse proxies in front of the server: `0` locally, `1` on Render   |
-| `REDIS_URL`                 | API server only        | `redis://localhost:6379` locally; `rediss://…` (TLS) required in production    |
-| `SERPER_API_KEY`            | API server only        | your Serper.dev API key                                                        |
-| `RANK_CHECK_INTERVAL_HOURS` | API server only        | hours between checks per keyword: `6` (default), `8`, `12` or `24`             |
-| `SERPER_DAILY_CAP`          | API server only        | most Serper calls per UTC day across the whole app, `1`–`10000` (default `50`) |
+| Variable                    | Needed by              | Value                                                                           |
+| --------------------------- | ---------------------- | ------------------------------------------------------------------------------- |
+| `NODE_ENV`                  | everything             | `development`, `test` or `production`                                           |
+| `PORT`                      | API server             | default `4000`                                                                  |
+| `MONGODB_URI`               | API server, `db:setup` | Atlas connection string                                                         |
+| `MONGODB_DB_NAME`           | API server, `db:setup` | database name                                                                   |
+| `JWT_SECRET`                | API server only        | random, at least 32 bytes, base64url or hex (generate it: see below)            |
+| `APP_ORIGINS`               | API server only        | comma-separated **exact** origins allowed to send state-changing requests       |
+| `TRUST_PROXY`               | API server only        | number of reverse proxies in front of the server: `0` locally, `1` on Render    |
+| `REDIS_URL`                 | API server only        | `redis://localhost:6379` locally; `rediss://…` (TLS) required in production     |
+| `SERPER_API_KEY`            | API server only        | your Serper.dev API key                                                         |
+| `RANK_CHECK_INTERVAL_HOURS` | API server only        | hours between checks per keyword: `6` (default), `8`, `12` or `24`              |
+| `SERPER_DAILY_CAP`          | API server only        | most Serper calls per UTC day across the whole app, `1`–`10000` (default `50`)  |
+| `GEMINI_API_KEY`            | API server, optional   | Gemini API key; leave empty for rules-based reports only                        |
+| `GEMINI_MODEL`              | API server only        | Gemini model id (default `gemini-3.5-flash-lite`)                               |
+| `GEMINI_DAILY_CAP`          | API server only        | most Gemini calls per UTC day across the whole app, `1`–`10000` (default `200`) |
 
 `db:setup` and the scan CLI don't need the API-only variables. The API server requires
 `REDIS_URL` and `SERPER_API_KEY`: it always runs the rank-check worker. An empty value (as
@@ -150,16 +195,19 @@ together (see "Rank tracking").
 
 ## Scripts
 
-| Command                           | What it does                      |
-| --------------------------------- | --------------------------------- |
-| `npm run lint`                    | ESLint over the whole repo        |
-| `npm run format` / `format:check` | Prettier write / check            |
-| `npm run typecheck`               | `tsc --noEmit` in every workspace |
-| `npm test`                        | Vitest in every workspace         |
-| `npm run dev -w server`           | Run the API with auto-reload      |
-| `npm start -w server`             | Run the API                       |
-| `npm run db:setup -w server`      | Idempotent collection/index setup |
-| `npm run scan -w server -- <url>` | Scan one page and print JSON      |
+| Command                           | What it does                                        |
+| --------------------------------- | --------------------------------------------------- |
+| `npm run lint`                    | ESLint over the whole repo                          |
+| `npm run format` / `format:check` | Prettier write / check                              |
+| `npm run typecheck`               | `tsc --noEmit` in every workspace                   |
+| `npm test`                        | Vitest in every workspace                           |
+| `npm run dev -w server`           | Run the API with auto-reload                        |
+| `npm start -w server`             | Run the API                                         |
+| `npm run db:setup -w server`      | Idempotent collection/index setup                   |
+| `npm run scan -w server -- <url>` | Scan one page and print JSON                        |
+| `npm run dev -w client`           | Run the web app on http://localhost:5173            |
+| `npm run build -w client`         | Type-check and build the web app into `client/dist` |
+| `docker compose up --build`       | Run the whole app at http://localhost:8080          |
 
 ## Running the API
 
@@ -176,7 +224,10 @@ At startup the server:
    `REDIS_UNAVAILABLE`, before listening);
 5. listens on `PORT`;
 6. starts the rank-check worker and scheduler, and checks right away for keywords that are due,
-   logging `Rank tracking started (every 6 h; N keyword(s) due now)`.
+   logging `Rank tracking started (every 6 h; N keyword(s) due now)`;
+7. starts the report worker and queues any report left unfinished by a previous run, logging
+   `Reports started (AI model …, at most N calls a day; N open report(s) queued)` or
+   `Reports started (AI disabled (no GEMINI_API_KEY): rules-based reports only; …)`.
 
 Ctrl+C shuts it down gracefully: it stops accepting requests and stops the worker from taking
 new jobs, lets scans and rank checks in progress finish (up to 45 s), then closes Redis, the
@@ -240,11 +291,97 @@ Windows, run these in Git Bash: in Windows PowerShell, `curl` is a different com
 - **Scans run synchronously**: `POST` returns when the scan is finished. A scan that
   fails (blocked address, timeout, not HTML, …) is still stored, with `scanStatus: "failed"`
   and a `scanError.code`. A body without an absolute http(s) URL gets `400` and is not stored.
+- **The hostname filter ignores a leading `www.`:** `hostname=example.com` also lists scans of
+  `www.example.com`, and the other way round. Other subdomains must be given in full.
 - **Scans are private.** Each scan belongs to the user who created it. Lists and details only
   ever show your own scans; someone else's scan id returns `404`.
-- **Scan status and report status are separate.** `reportStatus` stays `null` until AI reports
-  exist.
+- **Scan status and report status are separate.** A completed scan comes back with
+  `reportStatus: "pending"`; the report is written in the background (see "Reports") and
+  `GET /api/scans/:id` then returns it in `report`, with `reportStatus: "completed"`. Failed
+  scans have no report (`reportStatus: null`). The history list never includes reports.
 - Every error response has the shape `{ "error": { "code", "message", "details?" } }`.
+
+## Running the web app
+
+The web client is a React + Vite single-page app in `client/`. Run the whole app locally in three
+terminals:
+
+1. **MongoDB and Redis:** start the Docker containers from "Local MongoDB (replica set) and Redis
+   with Docker", and make sure `server/.env` is complete (see "Configuration"), with
+   `NODE_ENV=development` and `APP_ORIGINS=http://localhost:5173`.
+2. **API:** `npm run dev -w server` (listens on http://localhost:4000).
+3. **Web app:** `npm run dev -w client`, then open **http://localhost:5173**.
+
+**One origin, thanks to the dev proxy.** The browser only ever talks to http://localhost:5173:
+Vite forwards every `/api/...` request to the API on port 4000. To the browser the API is
+same-origin, so:
+
+- the HttpOnly `seo_session` cookie is a first-party cookie, and `SameSite=Lax` just works;
+- there is no CORS to configure, and no preflight requests;
+- the browser sets `Origin: http://localhost:5173` on every POST and DELETE, the proxy passes it
+  through unchanged, and it matches `APP_ORIGINS`, so the CSRF check passes.
+
+The dev server refuses to start on any port other than 5173 (`strictPort`), because another
+port wouldn't be in `APP_ORIGINS` and every state-changing request would then be rejected with
+`403 CSRF_ORIGIN`.
+
+**In production** the same idea applies: serve the built app (`client/dist`) and `/api` from
+**one origin**, either by having the API serve the static files or by a host rule that forwards
+`/api/*` to the API service. `APP_ORIGINS` is then that `https://` origin. A separate API
+domain would instead need CORS with credentials and `SameSite=None; Secure` cookies.
+
+**How the client works:**
+
+- The navigation is a sidebar from 1024px wide and a wrapping top bar below that. It is CSS only,
+  so the markup is the same at every width. See decision 022.
+- All API calls go through `client/src/api/` (a lint rule forbids `fetch` elsewhere). Requests use
+  `credentials: 'same-origin'` and JSON, responses are validated with the shared Zod schemas,
+  and errors become plain-language messages: a 401 sends you to the login page and comes back
+  afterwards, a 429 says when to try again, and keyword-limit, duplicate, CSRF and network errors
+  each get their own explanation.
+- The session is only the cookie. The app asks `GET /api/auth/me` who is logged in and never
+  stores a token in `localStorage`.
+- Server data is cached with TanStack Query; scan history uses the API's `nextCursor` for "Load
+  more", and its hostname filter and the ranking chart's date range live in the URL.
+- The Keywords page shows each keyword's ranking change over 7, 30 or 90 days (`?period=`), sortable
+  by biggest gain or loss, and the ranking history has the same period buttons. See decision 024.
+- Summary tiles head the dashboard (latest scan score, keywords tracked, how many are in the top
+  10, average position) and the ranking history (latest, best and average position, and the
+  change over the dates shown). Averages cover top-10 checks only. See decision 023.
+- The scan page's pass / warning / fail badges come from `evaluateScan` in `shared/`, the same
+  rules and recommended ranges the server uses (title 30–60, meta description 70–160 code
+  points). Performance is labelled "basic page-fetch performance": it is measured from the server
+  and is not Core Web Vitals.
+- Each completed scan opens on an **Overview** dashboard (`Details` has the section-by-section
+  view; the choice is kept in the URL as `?view=details`):
+  - **SEO score, 0–100** from `scoreChecks` in `shared/`. Each section has a fixed weight
+    (indexing 20; title and links 15; meta description, headings, canonical, images and
+    performance 10 each) and earns all of it for a pass, half for a warning and none for a fail.
+    Bands follow Lighthouse: 90+ good, 50–89 needs work, below 50 poor.
+  - **Score by section:** a bar chart of points earned against each section's weight, with a
+    text summary for screen readers and a "Show as a table" fallback.
+  - **What to fix first:** every warning and problem with concrete advice, ordered by section
+    weight × severity (a fail counts twice a warning).
+  - **Panels** for links (what they point to, and the link-check outcome), image alt-text
+    coverage, the heading outline (skipped levels highlighted) and fetch timing against the
+    800 ms / 1.8 s thresholds.
+
+  It is computed in the browser from the stored scan, so it needs no extra API call, and the
+  dashboard code (with Recharts) loads on demand. See decision 014.
+
+- Below the dashboard, the **Report** panel shows the scan's report. While it is pending, the page
+  asks the API again every 2 seconds and shows it as soon as it is stored. It says whether the
+  report was written by AI (and which model) or by the rules, and why the rules were used.
+
+- The ranking chart puts position 1 at the top. A check where the domain wasn't in the top 10 is
+  never drawn as 0: the line has a gap and a marker sits in a separate "Not in top 10" band. A
+  table below the chart lists every check. Dots are left out when they would overlap (long histories,
+  small screens), except for a check with no line on either side.
+- **Download CSV** on the ranking history exports the checks shown, for the chosen dates. Text that a
+  spreadsheet would run as a formula is neutralized. See decision 026.
+- Google ranking updates are shaded and numbered on that chart, with their names below it and a
+  switch to hide them. The list is maintained by hand in
+  `client/src/features/keywords/algorithmUpdates.ts`. See decision 025.
 
 ## Security
 
@@ -304,6 +441,38 @@ one server process runs.
 >
 > Run a single server process, since rate-limit counts aren't shared between processes.
 
+## Reports
+
+Every completed scan gets a report: a short summary and a prioritized list of fixes, each with
+the section, a priority (high, medium, low), what is wrong, why it matters and what to change.
+
+1. **Queued, not inline.** When a scan completes, `reportStatus` becomes `pending` and a BullMQ
+   job `report-{scanId}` is queued. The scan request doesn't wait for it. If Redis is unreachable
+   at that moment, the report stays `pending` and the next startup queues it.
+2. **What Gemini sees.** Only computed data: each section's status, weight and findings, the
+   0–100 score from `scoreChecks`, and the page's title, meta description and first H1s
+   (truncated, and marked as untrusted text that must never be followed as instructions). Never
+   the HTML, and Gemini never sets the score.
+3. **What Gemini must return.** JSON with a `summary` and at most 10 items. It is used only if it
+   passes the shared Zod schema **and** the grounding rules: items only for sections that warn or
+   fail, and at least one item for every failing section. Items are shown high → low.
+4. **The rules fallback.** `buildRulesReport` in `shared/` turns the same checks into a report.
+   It is used when `GEMINI_API_KEY` is empty (`AI_DISABLED`), the daily cap is reached
+   (`AI_DAILY_CAP`), Gemini fails (`AI_ERROR`) or its answer fails validation
+   (`AI_INVALID_OUTPUT`), and for a page with no issues (no AI call needed).
+5. **Retries.** 3 attempts, 10 s and then 20 s apart, only for temporary Gemini errors (429, 5xx,
+   timeouts, network errors). The final attempt stores the rules report instead of failing.
+   `reportStatus: "failed"` only happens if the report can't be stored at all (e.g. the
+   database is down for all three attempts).
+6. **Limits.** The worker runs 1 job at a time and starts at most 1 every 4 s. Every Gemini
+   request reserves one unit in `gemini-calls:{yyyy-mm-dd}` (Redis, per UTC day, kept 48 h), capped
+   by `GEMINI_DAILY_CAP`.
+
+The key is sent in the `x-goog-api-key` header, never in a URL, and is never logged. Model names
+change often (`gemini-2.5-flash` was shut down on 1 December 2026): check Google's model list
+and set `GEMINI_MODEL` before deploying. With an unknown model every call is rejected and every
+report falls back to the rules.
+
 ## Rank tracking
 
 **What happens to a keyword:**
@@ -354,7 +523,8 @@ doesn't track that; check your usage in the Serper dashboard.
 is picked up again by the next server's stalled-job check (about 30–60 s after it starts) and
 completed once.
 
-**Redis usage.** Besides the queue, Redis holds `serp:{runId}` (cached responses),
+**Redis usage.** Besides the two queues (`rank-check` and `report`), Redis holds
+`gemini-calls:{yyyy-mm-dd}` (the daily Gemini counter), `serp:{runId}` (cached responses),
 `serp-lock:{runId}` (so only one caller asks Serper for a run) and `serper-credits:{yyyy-mm-dd}`
 (the daily counter, kept for 48 h). BullMQ also sends commands while idle (polling every 30 s,
 stalled-job checks, the scheduler). A rough estimate is several thousand commands a day even
@@ -401,7 +571,9 @@ On success it prints the scan result as JSON (exit code 0). On failure it prints
 
 **SSRF protection.** The scanner fetches URLs chosen by users, so every request (the page, each
 redirect, every link check) goes through `server/src/net/safeHttp.ts`. It allows only public
-http(s) addresses on ports 80/443. It checks the IP that is actually connected to, which blocks
+http(s) addresses on ports 80/443 (a NAT64 address `64:ff9b::…`, as DNS64 returns on IPv6-only
+networks, is judged by the IPv4 address inside it: decision 020). It checks the IP that is actually
+connected to, which blocks
 DNS rebinding, and re-checks every redirect. It also enforces timeouts and a 2 MB page limit. A
 lint rule stops scanner code from making network requests any other way. Link checks report only
 confirmed 404/410 as broken; other failures are listed as "unverified".

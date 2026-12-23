@@ -1,0 +1,96 @@
+import type { Keyword, Scan, ScanResult, ScanSummary } from '@seo/shared';
+
+export const USER = {
+  id: '665f1c2e9b1d4a0012345678',
+  email: 'ann@example.com',
+  createdAt: '2026-11-29T06:00:00.000Z',
+};
+
+export const RESULT: ScanResult = {
+  url: 'https://example.com/',
+  title: { text: 'A good title that is about forty characters', length: 43, count: 1 },
+  metaDescription: { text: 'A'.repeat(120), length: 120, count: 1 },
+  document: {
+    lang: 'en',
+    viewport: 'width=device-width, initial-scale=1',
+    baseHref: null,
+    robots: { noindex: false, nofollow: false, directives: [], sources: [] },
+  },
+  headings: {
+    total: 2,
+    h1Count: 1,
+    h1Texts: ['Welcome'],
+    levels: [1, 2],
+    skips: [],
+    emptyCount: 0,
+  },
+  canonical: {
+    count: 1,
+    href: 'https://example.com/',
+    resolved: 'https://example.com/',
+    isAbsolute: true,
+    sameHost: true,
+  },
+  images: {
+    total: 2,
+    missingAlt: 1,
+    emptyAlt: 0,
+    withAlt: 1,
+    missingAltExamples: ['https://example.com/a.png'],
+  },
+  links: {
+    total: 3,
+    internal: 2,
+    external: 1,
+    nofollow: 0,
+    samePage: 0,
+    nonHttp: 0,
+    invalid: 0,
+    candidates: [],
+  },
+  fetchPerf: { status: 200, ttfbMs: 250, totalMs: 400, htmlBytes: 12_345, redirects: 0 },
+  linkChecks: {
+    checked: 3,
+    ok: 1,
+    broken: [{ url: 'https://example.com/gone', status: 404 }],
+    redirected: [],
+    unverified: [{ url: 'https://slow.example/', reason: 'TIMEOUT', status: null }],
+  },
+};
+
+let n = 0;
+const id = () => (0x665f1c2e9b1d4a0000000000n + BigInt(++n)).toString(16).padStart(24, '0');
+
+export function scanSummary(overrides: Partial<ScanSummary> = {}): ScanSummary {
+  return {
+    id: id(),
+    url: 'https://example.com/',
+    hostname: 'example.com',
+    scanStatus: 'completed',
+    scanError: null,
+    reportStatus: null,
+    createdAt: '2026-11-29T06:00:00.000Z',
+    startedAt: '2026-11-29T06:00:00.000Z',
+    completedAt: '2026-11-29T06:00:02.000Z',
+    ...overrides,
+  };
+}
+
+export function completedScan(overrides: Partial<Scan> = {}): Scan {
+  return { ...scanSummary(), result: RESULT, report: null, ...overrides };
+}
+
+export function keyword(overrides: Partial<Keyword> = {}): Keyword {
+  return {
+    id: id(),
+    term: 'best running shoes',
+    targetDomain: 'example.com',
+    country: 'us',
+    active: true,
+    createdAt: '2026-11-29T05:00:00.000Z',
+    nextCheckAt: '2026-11-29T12:00:00.000Z',
+    lastCheckedAt: '2026-11-29T06:05:00.000Z',
+    lastPosition: 3,
+    ...overrides,
+  };
+}

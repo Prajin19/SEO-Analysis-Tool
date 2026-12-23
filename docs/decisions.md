@@ -323,3 +323,379 @@ possibly missing copy).
   one-member replica set.
 - Transaction retries need care: the driver may run the callback more than once, so the lease
   check has to read the clock inside each attempt.
+
+## 014: A fixed-weight, deterministic SEO score (scan dashboard)
+
+**Decision:** The dashboard's 0–100 score is computed by `scoreChecks` in `shared/` from the
+pass / warn / fail checks: each of the 8 sections has a fixed weight (indexing 20; title and
+links 15; meta description, headings, canonical, images and performance 10; total 100) and
+earns all of it for a pass, half for a warning and nothing for a fail. Bands follow Lighthouse
+(90+ good, 50–89 needs work, below 50 poor). The fix list is ordered by section weight ×
+severity (fail 2, warn 1), and every warning and problem carries a concrete fix.
+
+**Why:** A score is only useful if a user can see why it is what it is and what would raise it.
+With fixed weights, every lost point traces back to one section and one finding. Keeping it in
+`shared/` as a pure function means the browser, the server and the AI report (Milestone 6) all
+use the same number, in line with the rule that metrics are computed in code and the AI only
+interprets them. Computing it in the browser from the stored result needs no API or database
+change, and every past scan gets a dashboard too.
+
+**Alternatives considered:** a learned or statistically fitted weighting (there is no labelled
+data, and it couldn't be explained); scoring each finding separately (a page with many small
+warnings in one section would be punished more than one with a single serious failure);
+storing the score on the scan (it would go stale whenever the rules change; recomputing is
+cheap).
+
+**Consequences / trade-offs:**
+
+- The weights are a judgement call, documented in one place (`SECTION_WEIGHTS`) and covered by
+  tests, including one that they add up to 100.
+- Several findings in one section cost that section once: the score shows which areas need
+  work, and the fix list shows every individual issue.
+- Changing a weight or a rule changes the score of old scans as well. That is intended: scores
+  stay comparable because they always use the current rules.
+
+## 015: Reports run in a background queue, one job per scan (Milestone 6)
+
+**Decision:** When a scan completes, its `reportStatus` becomes `pending` and a BullMQ job
+`report-{scanId}` is queued on a separate `report` queue. A worker (1 job at a time, at most
+1 every 4 s) writes the report and stores it on the scan with `reportStatus: 'completed'`. The
+client polls `GET /api/scans/:id` every 2 s while the report is pending or generating.
+
+**Why:** A Gemini call takes seconds and can fail. Doing it inside `POST /api/scans` would make
+every scan slower and let an AI outage break scanning. The queue keeps the two independent (the
+metrics are shown at once; the report follows), gives retries with backoff for free, and reuses
+the Redis and BullMQ setup that rank tracking already needs. Status transitions are conditional
+updates (`pending → generating → completed`, never from `completed`), so a job that runs twice
+(a retry, or a restart re-queuing it) can't write a second report.
+
+**Alternatives considered:** generating the report synchronously in the scan request (simple,
+but slow and fragile); generating it on demand when the user opens the scan (every view could
+cost an AI call, and two open tabs would race); Server-Sent Events or WebSockets instead of
+polling (real-time, but a lot more moving parts for one update that arrives within seconds).
+
+**Consequences / trade-offs:**
+
+- If Redis is unreachable when a scan finishes, the scan still succeeds and the report stays
+  `pending`; the next startup queues every open report again (`findOpenReports`, indexed on
+  `reportStatus`).
+- A report job cut off by a shutdown stays `generating` and is resumed the same way.
+- Polling costs one small request every 2 s per open scan page, only while a report is on its way.
+
+## 016: Gemini only interprets computed checks; its answer is validated and grounded (Milestone 6)
+
+**Decision:** Gemini receives the computed checks (status, weight and findings for each
+section), the score our code computed, and three short page texts (title, meta description,
+first H1s), never the HTML. It must return JSON (`summary` plus up to 10 items with section,
+priority, title, explanation and fix). The answer is used only if it passes the Zod schema
+**and** a grounding check: every item is about a section that warns or fails, and every failing
+section has an item. The score is never taken from the AI.
+
+**Why:** An LLM is good at explaining and prioritizing, and bad at measuring. Giving it only
+our measurements means it can't contradict them, and the grounding check turns "the AI might
+invent problems or skip the serious one" from a hope into a rule the code enforces. The page
+texts are untrusted (anyone can write a title that says "ignore your instructions"), so they
+are truncated, sent as JSON string values, and the instructions say to treat them as data. What
+bounds the damage is the validation and that the report is shown as plain text.
+
+**Alternatives considered:** sending the raw HTML (more tokens, more injection surface, and the
+model would re-measure things we already measured); letting the AI produce the score (not
+reproducible or explainable, see decision 014); relying on the API's built-in schema enforcement
+alone (its field names have changed between API versions, and it doesn't check grounding).
+
+**Consequences / trade-offs:**
+
+- An answer that is valid JSON but mentions a passing section is thrown away whole, even if the
+  rest was good. That is deliberate: a partly invented report is worse than the rules report.
+- The prompt and the rules are both tested without calling Gemini (a fake client).
+
+## 017: A rules-based report is always the fallback (Milestone 6)
+
+**Decision:** `buildRulesReport` in `shared/` turns the same checks into a report (every
+warning and problem from `fixList`, priority labels from section weight × severity, and a
+one-sentence rationale per section). It is used when there is no `GEMINI_API_KEY`, the daily
+cap (`GEMINI_DAILY_CAP`, a Redis counter per UTC day like Serper's) is reached, Gemini fails on
+the final attempt, or its answer fails validation. The stored report says which (`source` and
+`fallbackReason`), and the client shows it.
+
+**Why:** A completed scan should always end up with a report, whatever happens to an external
+service. Temporary errors (429, 5xx, timeouts) are retried twice (10 s, then 20 s); permanent ones
+(bad key, blocked prompt, invalid answer) fall back at once, because retrying would spend calls
+without changing the result. Showing the source keeps the user informed instead of passing a
+rules report off as AI.
+
+**Alternatives considered:** marking the report `failed` whenever the AI fails (the user gets
+nothing although we have everything needed for a useful report); retrying invalid answers (same
+prompt, likely the same kind of answer, and each try costs quota).
+
+**Consequences / trade-offs:**
+
+- The app works fully, and every test runs, with no AI account at all.
+- `reportStatus: 'failed'` now only happens when even storing the report fails after all
+  attempts (e.g. the database is down).
+
+## 018: A hand-written Gemini REST client, model configurable (Milestone 6)
+
+**Decision:** `server/src/report/geminiClient.ts` makes one `fetch` POST to
+`generateContent`, with the key in the `x-goog-api-key` header, `responseMimeType:
+application/json`, temperature 0.2 and a 30 s timeout. Errors are classified like Serper's
+(`retryable` or not). The model comes from `GEMINI_MODEL` (default `gemini-3.5-flash-lite`).
+
+**Why:** It is one endpoint and one request shape; a small client keeps the request, timeout and
+error handling visible and testable with a fake `fetch`, with no SDK dependency to keep up with.
+The key goes in a header so it can never appear in a logged URL. The model is configurable
+because Gemini model names change often (`gemini-2.5-flash` was shut down on 1 December 2026),
+so a retirement means changing an environment variable, not code.
+
+**Alternatives considered:** Google's official SDK (more features than we need, and its API has
+changed several times); the key as a `?key=` query parameter (simpler, but URLs end up in logs).
+
+**Consequences / trade-offs:**
+
+- The default model name should be checked against Google's model list before deploying; an
+  unknown model makes every call fail with `GEMINI_REJECTED`, so reports fall back to rules.
+- Thinking models may return reasoning parts; the client ignores parts marked `thought` and
+  strips a Markdown code fence if the model adds one.
+
+## 019: Docker Compose for the whole stack, with nginx as the single origin
+
+**Decision:** `compose.yaml` runs four services: `mongo` (MongoDB 8 as a one-member replica set,
+initiated by its own health check), `redis` (append-only persistence, `noeviction`), `api` (the
+Express API and both workers) and `web` (nginx serving the built client and forwarding `/api`
+to the API). One multi-stage `Dockerfile` builds the `api` and `web` images. Only nginx gets a
+port, bound to `127.0.0.1:8080`. Secrets come from `server/.env` at run time; the connection
+settings are fixed in the Compose file.
+
+**Why:**
+
+- **Anyone can run the app with one command**, and get the same versions of MongoDB, Redis and
+  Node that it was tested with.
+- **Same origin, as in production.** nginx puts the app and the API on one origin, the same
+  arrangement the README recommends for production. The session cookie stays first-party, no
+  CORS is needed, and the CSRF Origin check works unchanged.
+- **Real client IPs for rate limits.** nginx overwrites `X-Forwarded-For` with the client's
+  address, so with `TRUST_PROXY=1` the per-IP login limit sees the real client and can't be fooled.
+- **Ordered startup.** Health checks start services in a safe order: MongoDB must be a writable
+  primary (transactions need it), Redis must answer PING, and the API must pass `/api/health`
+  before nginx starts.
+- **Graceful shutdown.** The API runs as `node --import tsx`, in the container's main process,
+  so `docker stop` delivers SIGTERM to the app's own handler. `stop_grace_period` (50 s) is
+  longer than the app's 45 s shutdown wait.
+- **Redis settings.** BullMQ needs `noeviction` and benefits from persistence: an evicted job
+  key is a lost job.
+
+**Alternatives considered:**
+
+- The Vite dev server in a container: not how the app is meant to be served, and it needs
+  source mounts.
+- Express serving the static files: one container fewer, but it mixes concerns and loses
+  nginx's caching headers.
+- Publishing MongoDB and Redis ports: convenient for debugging, but nothing outside needs them,
+  and unauthenticated databases shouldn't listen on the host.
+- Compiling the server to JavaScript for a smaller image: `shared/` is consumed as TypeScript
+  source, so that needs a build step for both workspaces. Running through tsx is exactly what
+  `npm start` already does.
+
+**Consequences / trade-offs:**
+
+- **Large API image.** About 660 MB, because it includes dev dependencies (tsx comes from them).
+  A compiled build would shrink it.
+- **Local use only.** `NODE_ENV=development` and plain http; production needs HTTPS,
+  `NODE_ENV=production` and a `rediss://` Redis (which the app enforces).
+- **Checked in CI.** A `docker` job builds both images, starts the stack with random throwaway
+  secrets, and smoke-tests it through nginx (health, a deep link, CSRF rejection), so the setup
+  can't silently break.
+- **IPv6 workaround.** IPv6 is enabled on the Compose network, and builds use the host network.
+  On an IPv6-only internet connection, Docker's default IPv4-only network leaves containers
+  with no way out (found while building this). Both settings are harmless on IPv4 networks.
+
+## 020: NAT64 addresses are judged by the IPv4 address they carry
+
+**Decision:** The SSRF policy (`isPublicAddress` in `server/src/net/ipPolicy.ts`) unwraps an
+address in the well-known NAT64 prefix `64:ff9b::/96` (RFC 6052) and judges the IPv4 address in
+its last 32 bits, exactly like an IPv4-mapped address (`::ffff:a.b.c.d`). `64:ff9b::d818:3910`
+(216.24.57.16) is allowed; `64:ff9b::7f00:1` (127.0.0.1) and `64:ff9b::a9fe:a9fe` (the
+169.254.169.254 metadata endpoint) are still refused. The local-use prefix `64:ff9b:1::/48`,
+6to4 and Teredo stay refused as before.
+
+**Why:** On IPv6-only networks with DNS64, the resolver answers a site that has only IPv4
+addresses with synthesized `64:ff9b::…` addresses, and the network's NAT64 gateway connects to
+exactly the embedded IPv4 address. The guard refuses a host if any of its addresses is
+non-public, so the old rule (the whole NAT64 range refused) blocked every IPv4-only site on such
+networks, for example a site hosted on Render. Found in manual testing on an IPv6-only
+connection. Judging the embedded address keeps the protection: the reachable target is that
+IPv4 address, and it must pass the same allow-list.
+
+**Alternatives considered:** connecting only to a host's IPv4 addresses (impossible on an
+IPv6-only network, so every such scan would fail with a network error); allowing the whole
+NAT64 range (would let `64:ff9b::7f00:1` reach the gateway's view of 127.0.0.1 or private
+ranges); also unwrapping `64:ff9b:1::/48` (it is for local, network-specific translators whose
+behaviour we can't assume).
+
+**Consequences / trade-offs:**
+
+- The decision relies on the network's NAT64 gateway translating to the embedded address, which
+  is what RFC 6052 defines for this prefix.
+- Tests cover a public, a loopback, a private and a metadata-endpoint address inside the prefix,
+  and the local-use prefix.
+
+## 021: An editorial ink-on-white visual style for the web client
+
+**Decision:** The client's look follows a supplied design reference (a third-party analysis of
+an editorial enterprise style). Everything lives in `client/src/styles/global.css` tokens, so no
+component markup changed:
+
+- **Colour:** near-black ink `#1e2124` for text and the primary button (the old blue is gone),
+  a gray ladder for everything else, and one forest-green accent `#2b5945` used as the small
+  marker dot by the wordmark. The pressed primary button turns `#2c6415`.
+- **Surfaces:** a white page with `#f7f7f7` cards and no shadows: depth comes from that
+  background contrast and 1px hairline dividers between rows.
+- **Shape:** 4px radius on controls, 2px on cards (was 8px everywhere).
+- **Type:** Inter (self-hosted with `@fontsource-variable/inter`) in place of the reference's
+  proprietary Alliance; headings at weight 400 with letter-spacing that tightens as size grows.
+- **Editorial details:** uppercase captions for table headers, badges and tags; decimal
+  indices (`/0.1`, `/0.2`, …) on dashboard panels and scan sections, as CSS counters whose
+  empty alternative text (`content: … / ''`) keeps screen readers from announcing them.
+- **Navigation:** the active page is marked by an ink underline instead of a filled pill.
+
+**Where it deliberately departs from the reference (accessibility first):**
+
+- Muted text is `#5e6266`, not the reference's graphite `#767676`, which is only 4.2:1 on the
+  `#f7f7f7` cards (AA needs 4.5:1).
+- Form control borders are `#8a8d91` (3:1, the WCAG non-text minimum); the reference's
+  `#aaaaaa` hairline (2.2:1) is kept only for decorative dividers.
+- The reference's error red `#ff4136` is 3.5:1 on white, too light for text; status text uses
+  `#b3261e` (6.5:1).
+- No silver "atmospheric" headlines: `#aaaaaa` text fails contrast at every size we use.
+- Status keeps its colours (green pass, amber warning, red fail) even though the reference
+  rations colour to one accent: status is data, and the badges still carry an icon and a word.
+  Pass uses the brand's forest green so the palette stays coherent.
+- The focus ring is a 2px ink outline (the reference's focused-input style) on every control.
+
+**Why self-host the font:** a Google Fonts link would send every visitor's IP to a third party
+and add a second origin to trust; the npm package serves the files from our own origin, split by
+`unicode-range`, so a browser downloads only the subsets it needs.
+
+**Alternatives considered:** the system font stack (no download, but the look depends on the
+OS); a CSS framework or component library (far more than this needs, and the existing classes
+already cover every component).
+
+## 022: A sidebar on wide screens, built only in CSS
+
+**Decision:** From 64rem (1024px) the signed-in header becomes a sticky sidebar; below that it
+stays the wrapping top bar. The idea comes from studying a public SEO dashboard
+(`sundios/SEO-Dashboard`); no code was copied, as it has no licence. The switch is one media query
+on `.app-shell`, so there is a single navigation in the DOM at every width. The active page keeps
+decision 021's ink marker, on the leading edge instead of underneath.
+
+**Why:** the pages are data-heavy, so on a wide screen vertical space is worth more than
+horizontal, and a sidebar leaves room for more sections without crowding a top bar.
+
+**Alternatives considered:**
+
+- A slide-in drawer on phones: needs open/closed state, focus trapping and an Escape key, and
+  hides four short links that already fit in two lines.
+- A collapsible sidebar like the reference's: one more control and a saved preference for little
+  gain, and with no icons a collapsed sidebar would have nothing to show.
+- Adopting the reference's blue, pastel and Tailwind look: it would undo decision 021 and add
+  dependencies the existing tokens and classes make unnecessary.
+
+## 023: Summary tiles are computed in the client from existing endpoints
+
+**Decision:** The tiles on the dashboard and the ranking history use data the API already returns.
+Ranking figures come from pure functions in `rankStats.ts`. The latest score loads that one scan
+and runs the shared `scoreScan`, the same function the scan page uses.
+
+**A check outside the top 10 has no position**, so it is never averaged as 0 (which would look
+like an improvement) or as an invented 11. Averages leave it out and say what they cover, and
+entering or leaving the top 10 is reported in words, not as a number of places.
+
+**Trade-offs:** the dashboard makes one more request, for the latest completed scan. Only the five
+recent scans it already lists are searched, so if all five failed the tile shows no score.
+
+**Alternatives considered:**
+
+- A `/api/stats` endpoint: a new contract and more server code for at most 3 keywords and one
+  scan, all of which the client can already read.
+- Storing the score on each scan: it would save the extra request, but old scans would need a
+  backfill and stored scores would go stale whenever a weight or threshold changes. Worth
+  revisiting if a list or trend of scores is needed.
+
+## 024: Winners and losers as one sortable column
+
+**Decision:** The Keywords table has a "Change" column comparing the oldest and newest check in the
+last 7, 30 or 90 days, sortable by biggest gain or loss. Each cell says which day it is measured
+from, because a keyword added last week has no 90-day history.
+
+**How it sorts:** entering the top 10 ranks above any move inside it and dropping out below, as the
+exact number of places is unknown. Keywords without two checks always go last.
+
+**Why the client does it:** each user tracks at most 3 keywords, so it takes at most 3 requests to
+the existing history endpoint, and the ranking history page reuses the same cached responses.
+With a higher keyword limit this should become one aggregated endpoint.
+
+**Alternatives considered:**
+
+- Separate winners and losers tables, as in the reference dashboard: with 3 keywords they would
+  be nearly empty and hide which keywords didn't move.
+- A table library: one sortable column needs one comparison function.
+- Averaging the start and end of the period: less sensitive to one odd check, but the figure could
+  no longer be found in the check history.
+
+## 025: Google updates as a hand-kept list with numbered markers
+
+**Decision:** Google ranking updates are a small typed list in the client. The ranking chart shades
+each rollout and numbers it; the names and dates are a list below, with a switch to hide them. The
+page says when the list was last checked and that timing alone doesn't prove a cause.
+
+**Dates come from the text of Google's Search Status Dashboard, not its listed start.** Google now
+pre-announces some updates and lists them from the announcement: December 2026 core is listed from
+24 November but was released on 2 December. Unreleased and Discover-only updates are left out.
+
+**Why numbers instead of names on the chart:** updates can be days apart, and their names would
+cover each other, most of all on a phone. The list is also what screen readers get.
+
+**Alternatives considered:**
+
+- Reading Google's public JSON feed at run time: always current, but its start dates are wrong for
+  pre-announced updates, and it would add an outbound dependency for a few entries a year.
+- A database collection with an admin page: far more than a few entries a year need.
+
+**Cost:** someone has to add new updates. The "last checked" date makes a stale list visible.
+
+## 026: CSV export built in the browser, safe against formula injection
+
+**Decision:** "Download CSV" turns the checks already on the page into a file in the browser, so it
+always matches the dates shown and needs no endpoint.
+
+- **Formula injection:** text starting with `=`, `+`, `-` or `@` gets a leading apostrophe, because
+  keywords and ranking URLs aren't ours and a spreadsheet would run them. Real numbers are left
+  alone. The cost is a visible apostrophe on the rare keyword such as `-moz-appearance`.
+- **"Not in top 10"** is an empty position plus an "In top 10" column saying `no`. Text would
+  break formulas over the column, and 0 or 11 would skew averages.
+- **Times are UTC** in ISO 8601, unlike the page's local times, so files from people in different
+  time zones line up. The column header says so.
+- **A byte-order mark** makes Excel read the file as UTF-8.
+
+**Alternatives considered:**
+
+- A server export endpoint: useful for exports larger than one response (400 checks), which
+  no period button exceeds.
+- A CSV library: the escaping needed is a few tested lines.
+
+## 027: Chart dots only where they fit
+
+**Decision:** The ranking chart draws a dot per check only when checks are at least 12px apart on
+average. Closer than that, dots cover the line they mark, so only the line is drawn.
+
+- **Exception:** a check with no ranked check on either side always gets its dot. It has no line, so
+  it would otherwise vanish from the chart.
+- **Spacing, not screen size:** 7 days fit with dots on a desktop but not on a phone, and 90 days fit
+  on neither. The spacing covers both cases with one rule.
+- **No data is dropped:** the line still goes through every check, and the table lists them all.
+
+**Alternatives considered:**
+
+- Averaging checks per day: a smoother line, but it hides real movement within a day.
+- Smaller dots: they still merge at 200 checks on a phone.
+- A sideways-scrolling chart: keeps every dot, but hides the overall trend.
