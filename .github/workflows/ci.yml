@@ -69,7 +69,10 @@ jobs:
           } > server/.env
 
       - name: Build the api and web images
-        run: docker compose build
+        # compose.yaml builds with the host network (see the comment there). The builder asks for
+        # permission to use it, which `docker compose build` can't answer without a terminal, so
+        # pass Compose's own build plan to the builder with the permission granted.
+        run: docker compose build --print | docker buildx bake --allow=network.host --file -
 
       - name: Start the stack (waits for every health check)
         run: docker compose up --detach --wait --wait-timeout 180
