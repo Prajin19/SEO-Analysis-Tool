@@ -1,7 +1,7 @@
 import { LoginRequestSchema } from '@seo/shared';
 import { useMutation } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { authApi } from '../api/endpoints';
 import { safeNextPath, useAuth } from '../auth/AuthProvider';
 import { Field } from '../components/Field';
@@ -12,7 +12,6 @@ import { useDocumentTitle } from '../lib/useDocumentTitle';
 export function LoginPage() {
   useDocumentTitle('Log in');
   const { signedIn, signOutReason } = useAuth();
-  const navigate = useNavigate();
   const [params] = useSearchParams();
   const next = safeNextPath(params.get('next'));
 
@@ -22,10 +21,9 @@ export function LoginPage() {
 
   const login = useMutation({
     mutationFn: authApi.login,
-    onSuccess: (user) => {
-      signedIn(user);
-      navigate(next, { replace: true });
-    },
+    // No navigation here: PublicOnly sends a signed-in user on to `next`. A second redirect from
+    // this page could run before the app knows the user, and bounce through /login.
+    onSuccess: signedIn,
   });
 
   function submit(event: FormEvent) {

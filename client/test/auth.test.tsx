@@ -93,6 +93,24 @@ describe('auth flow', () => {
     expect(screen.getByText(USER.email)).toBeInTheDocument();
   });
 
+  it.each([
+    ['/register', 'Create account'],
+    ['/login', 'Log in'],
+  ])('%s goes straight to the dashboard, with one redirect', async (path, button) => {
+    loggedOut();
+    emptyDashboard();
+    server.use(http.post(`${API}/auth${path}`, () => HttpResponse.json({ user: USER })));
+    const { user, paths } = renderApp(path);
+
+    await user.type(await screen.findByLabelText('Email'), 'ann@example.com');
+    await user.type(screen.getByLabelText('Password'), 'a long passphrase');
+    await user.click(screen.getByRole('button', { name: button }));
+
+    // The text comes with the dashboard's data, so any second redirect has happened by then.
+    await screen.findByText(/no scans yet/i);
+    expect(paths).toEqual([path, '/']);
+  });
+
   it('a taken email is explained', async () => {
     loggedOut();
     server.use(

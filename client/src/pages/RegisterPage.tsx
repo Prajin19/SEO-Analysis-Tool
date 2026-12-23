@@ -1,9 +1,9 @@
 import { PASSWORD_LIMITS, RegisterRequestSchema } from '@seo/shared';
 import { useMutation } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router';
+import { Link } from 'react-router';
 import { authApi } from '../api/endpoints';
-import { safeNextPath, useAuth } from '../auth/AuthProvider';
+import { useAuth } from '../auth/AuthProvider';
 import { Field } from '../components/Field';
 import { FormError } from '../components/States';
 import { fieldErrors, utf8Bytes } from '../lib/forms';
@@ -12,9 +12,6 @@ import { useDocumentTitle } from '../lib/useDocumentTitle';
 export function RegisterPage() {
   useDocumentTitle('Create account');
   const { signedIn } = useAuth();
-  const navigate = useNavigate();
-  const [params] = useSearchParams();
-  const next = safeNextPath(params.get('next'));
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -23,10 +20,9 @@ export function RegisterPage() {
 
   const register = useMutation({
     mutationFn: authApi.register,
-    onSuccess: (user) => {
-      signedIn(user);
-      navigate(next, { replace: true });
-    },
+    // No navigation here: PublicOnly sends a signed-in user on (to `?next=`, if set). A second redirect from
+    // this page could run before the app knows the user, and bounce through /login.
+    onSuccess: signedIn,
   });
 
   function submit(event: FormEvent) {

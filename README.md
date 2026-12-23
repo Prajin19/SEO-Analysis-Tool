@@ -17,7 +17,7 @@
   <a href="https://github.com/Prajin19/SEO-Analysis-Tool/actions/workflows/ci.yml"><img alt="CI status" src="https://github.com/Prajin19/SEO-Analysis-Tool/actions/workflows/ci.yml/badge.svg" /></a>
 </p>
 
-<sub>About 1,230 tests, 27 documented design decisions and 1 command to run it</sub>
+<sub>1,232 tests, 27 documented design decisions and 1 command to run it</sub>
 
 > **Featured snippet**
 >
@@ -318,7 +318,7 @@ npm run scan -w server -- https://example.com
 
 |            |                                                                                                                     |
 | ---------- | ------------------------------------------------------------------------------------------------------------------- |
-| **1,230**  | automated tests (1,101 server, 129 client), all run on every push against a real Redis                              |
+| **1,232**  | automated tests (1,101 server, 131 client), all run on every push against a real Redis                              |
 | **12,900** | lines of test code for 12,600 lines of application code                                                             |
 | **0**      | real external services called by the tests                                                                          |
 | **2**      | CI jobs: one for lint, formatting, types and tests, and one that builds the Docker stack and tests it through nginx |

@@ -2,11 +2,21 @@ import { QueryClient } from '@tanstack/react-query';
 import { render } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { HttpResponse, http } from 'msw';
-import { MemoryRouter } from 'react-router';
+import { useLayoutEffect } from 'react';
+import { MemoryRouter, useLocation } from 'react-router';
 import { App } from '../src/App';
 import { AppProviders } from '../src/AppProviders';
 import { USER } from './fixtures';
 import { API, apiError, server } from './msw';
+
+/** Notes every path the app is on, including ones it only passes through. */
+function PathRecorder({ onPath }: { onPath: (path: string) => void }) {
+  const { pathname } = useLocation();
+  useLayoutEffect(() => {
+    onPath(pathname);
+  }, [onPath, pathname]);
+  return null;
+}
 
 /** Renders the whole app at `route`, with a fresh cache (no retries, so errors show at once). */
 export function renderApp(route = '/') {
@@ -14,14 +24,17 @@ export function renderApp(route = '/') {
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   const user = userEvent.setup();
+  const paths: string[] = [];
+  const recordPath = (path: string) => void paths.push(path);
   const view = render(
     <MemoryRouter initialEntries={[route]}>
+      <PathRecorder onPath={recordPath} />
       <AppProviders client={client}>
         <App />
       </AppProviders>
     </MemoryRouter>,
   );
-  return { ...view, user, client };
+  return { ...view, user, client, paths };
 }
 
 /**
