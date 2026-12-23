@@ -1,0 +1,48 @@
+# Render Blueprint: the API server with its background workers (decision 028).
+# The web pages are on Vercel (vercel.json), which forwards /api here.
+#
+# Values marked `sync: false` are secrets: Render asks for them in its dashboard and they are
+# never stored in this file.
+services:
+  - type: web
+    name: prajin19-seo-api
+    runtime: node
+    plan: free # sleeps after 15 idle minutes; rank checks run only while it is awake
+    region: singapore # closest region to the database (AWS Mumbai)
+    branch: main
+    # Dev dependencies are included on purpose: the server runs its TypeScript through tsx.
+    buildCommand: npm ci --include=dev --workspace=server --workspace=shared --include-workspace-root --no-audit --no-fund
+    # No npm wrapper, so SIGTERM reaches the server's own graceful shutdown.
+    startCommand: cd server && node --import tsx src/index.ts
+    healthCheckPath: /api/health
+    autoDeployTrigger: checksPass # deploy a push only after CI is green
+    envVars:
+      - key: NODE_VERSION
+        value: '24'
+      - key: MONGOMS_DISABLE_POSTINSTALL # a test-only package would download MongoDB
+        value: '1'
+      - key: NODE_ENV
+        value: production
+      - key: MONGODB_DB_NAME # separate from the development database
+        value: seo_analyzer_live
+      - key: APP_ORIGINS
+        value: https://prajin19-seo-analyzer.vercel.app
+      - key: TRUST_PROXY
+        value: '1'
+      - key: RANK_CHECK_INTERVAL_HOURS
+        value: '24'
+      - key: SERPER_DAILY_CAP # low: anyone who registers shares it
+        value: '10'
+      - key: GEMINI_DAILY_CAP
+        value: '20'
+      - key: MONGODB_URI
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      # Not `generateValue`: Render's standard base64 can contain + and /, which the server rejects.
+      - key: JWT_SECRET
+        sync: false
+      - key: SERPER_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false

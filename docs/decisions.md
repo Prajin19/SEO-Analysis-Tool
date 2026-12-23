@@ -699,3 +699,26 @@ average. Closer than that, dots cover the line they mark, so only the line is dr
 - Averaging checks per day: a smoother line, but it hides real movement within a day.
 - Smaller dots: they still merge at 200 checks on a phone.
 - A sideways-scrolling chart: keeps every dot, but hides the overall trend.
+
+## 028: Web pages on Vercel, server on Render
+
+**Decision:** Vercel serves the built React app and forwards `/api` to the server on Render
+(`vercel.json`, `render.yaml`). Data stays in Atlas, and jobs use a hosted Redis (Upstash).
+
+- **Why not Vercel for everything:** the server runs background workers for rank checks and reports.
+  They need a process that stays up, and Vercel runs code only when a request arrives.
+- **Why forward `/api` instead of calling Render directly:** the browser sees one origin, as with
+  nginx locally. The session cookie stays first-party and no CORS is needed.
+- **Separate data and low caps:** the live site uses its own database name, 10 Serper and 20 Gemini
+  calls a day, and one rank check per keyword a day, because anyone who registers shares them.
+- **Secrets** are typed into Render's dashboard and never stored in the repository.
+
+**Costs we accept:** on Render's free plan the server sleeps after 15 idle minutes. The first request
+then takes about a minute, and a rank check is missed if the server sleeps through its whole slot.
+
+**Alternatives considered:**
+
+- Everything on one paid server with Docker Compose: no sleeping, but a monthly bill and a machine
+  to maintain.
+- Rewriting the workers as Vercel scheduled functions: it would replace the queue, the leases and
+  their tests to suit one host.

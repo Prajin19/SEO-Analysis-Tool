@@ -17,7 +17,7 @@
   <a href="https://github.com/Prajin19/SEO-Analysis-Tool/actions/workflows/ci.yml"><img alt="CI status" src="https://github.com/Prajin19/SEO-Analysis-Tool/actions/workflows/ci.yml/badge.svg" /></a>
 </p>
 
-<sub>1,232 tests, 27 documented design decisions and 1 command to run it</sub>
+<sub>1,232 tests, 28 documented design decisions and 1 command to run it</sub>
 
 > **Featured snippet**
 >
@@ -223,7 +223,7 @@ docs/     Reference, local setup guide and decision log
 | **3** | **One result per slot, even after a crash** | Fixed job ids, leases with fencing tokens, and a single transaction mean retries and restarts can't store a duplicate.                                                                                                                                                                         |
 | **4** | **A bill that can't run away**              | Paid calls go through a cache, a lock that lets one caller through, and an atomic daily cap.                                                                                                                                                                                                   |
 | **5** | **It admits what it doesn't know**          | Unverified links aren't called broken, missing rankings aren't drawn as numbers, and server timing isn't passed off as Core Web Vitals.                                                                                                                                                        |
-| **6** | **Every decision is written down**          | [27 decision records](docs/decisions.md) give the reason for each choice and the alternatives that were turned down.                                                                                                                                                                           |
+| **6** | **Every decision is written down**          | [28 decision records](docs/decisions.md) give the reason for each choice and the alternatives that were turned down.                                                                                                                                                                           |
 
 <details>
 <summary><b>Security at a glance</b></summary>
