@@ -9,11 +9,14 @@ export const SCANS_COLLECTION = 'scans';
  * - history:            the user's scans, newest first
  * - per-site history:   the user's scans for one hostname, newest first
  * - interrupted scans:  finding scans left in `running`
+ * - open reports:       finding reports left `pending`/`generating`, to queue them again
  */
 export const SCAN_INDEXES: (IndexDescription & { name: string })[] = [
   { name: 'userId_1__id_-1', key: { userId: 1, _id: -1 } },
   { name: 'userId_1_hostname_1__id_-1', key: { userId: 1, hostname: 1, _id: -1 } },
   { name: 'scanStatus_1_startedAt_1', key: { scanStatus: 1, startedAt: 1 } },
+  // Finds reports still pending or generating at startup, so they can be queued again.
+  { name: 'reportStatus_1', key: { reportStatus: 1 } },
 ];
 
 /** Name of the collection that stores user accounts. */

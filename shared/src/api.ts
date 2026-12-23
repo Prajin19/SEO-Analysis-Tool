@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { isIsoCountryCode } from './countries.js';
 import { ScanResultSchema } from './scan.js';
+import { ReportSchema } from './report.js';
 import { ReportStatusSchema, ScanStatusSchema } from './status.js';
 
 /**
@@ -54,8 +55,9 @@ export const ScanSummarySchema = z.object({
   scanStatus: ScanStatusSchema,
   scanError: ScanErrorSchema.nullable(),
   /**
-   * Status of the AI report, kept separate from scanStatus. Always null until report
-   * generation exists (Milestone 6): null means "no report requested".
+   * Status of the report, kept separate from scanStatus so the metrics stay available even if
+   * report generation fails. null means "no report requested" (failed scans, and scans made
+   * before reports existed).
    */
   reportStatus: ReportStatusSchema.nullable(),
   createdAt: IsoDateSchema,
@@ -72,19 +74,28 @@ export type ScanSummary = z.infer<typeof ScanSummarySchema>;
  */
 export const ScanSchema = ScanSummarySchema.extend({
   result: ScanResultSchema.nullable(),
-}).refine(
-  (scan) => {
-    switch (scan.scanStatus) {
-      case 'completed':
-        return scan.result !== null && scan.scanError === null && scan.completedAt !== null;
-      case 'failed':
-        return scan.result === null && scan.scanError !== null && scan.completedAt !== null;
-      default:
-        return scan.result === null && scan.scanError === null && scan.completedAt === null;
-    }
-  },
-  { message: 'result, scanError and completedAt must match scanStatus' },
-);
+  /** The report: present exactly when reportStatus is `completed`. */
+  report: ReportSchema.nullable(),
+})
+  .refine(
+    (scan) => {
+      switch (scan.scanStatus) {
+        case 'completed':
+          return scan.result !== null && scan.scanError === null && scan.completedAt !== null;
+        case 'failed':
+          return scan.result === null && scan.scanError !== null && scan.completedAt !== null;
+        default:
+          return scan.result === null && scan.scanError === null && scan.completedAt === null;
+      }
+    },
+    { message: 'result, scanError and completedAt must match scanStatus' },
+  )
+  .refine((scan) => (scan.report !== null) === (scan.reportStatus === 'completed'), {
+    message: 'report must be present exactly when reportStatus is completed',
+  })
+  .refine((scan) => scan.reportStatus === null || scan.scanStatus === 'completed', {
+    message: 'only a completed scan can have a report status',
+  });
 export type Scan = z.infer<typeof ScanSchema>;
 
 /** Response of `GET /api/scans`: newest first; pass `nextCursor` back as `cursor` for more. */
@@ -181,6 +192,9 @@ export const AuthResponseSchema = z.object({ user: UserSchema });
 export type AuthResponse = z.infer<typeof AuthResponseSchema>;
 
 // --- Rank tracking (Milestone 5) -------------------------------------------------------------
+
+/** Most keywords one user can track (protects the shared Serper credits). */
+export const MAX_KEYWORDS_PER_USER = 3;
 
 /** Longest keyword accepted, in characters. */
 export const MAX_KEYWORD_TERM_LENGTH = 100;

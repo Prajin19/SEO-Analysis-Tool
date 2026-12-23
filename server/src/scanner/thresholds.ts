@@ -7,18 +7,9 @@ import { METRIC_LIMITS } from '@seo/shared';
 export const EXTRACTION_LIMITS = METRIC_LIMITS;
 
 /**
- * Common SEO **recommendations**, not Google ranking rules. Google publishes no required
- * title or description lengths, and it may rewrite snippets regardless. These ranges roughly
- * reflect how much text search results show before truncating, which really depends on pixel
- * width, not character count.
- *
- * Milestone 1 analyzers only *measure* (e.g. title length) and never apply these values.
- * Comparing measurements with recommendations is a separate, later step, which keeps
- * measurement and interpretation apart.
+ * Common SEO **recommendations** (title 30–60, meta description 70–160 code points), not
+ * Google ranking rules. They now live in `@seo/shared` next to the pass/warn/fail checks that
+ * apply them (`evaluateScan`), so the server and the web client use the same values. The
+ * analyzers still only *measure*: interpretation stays a separate step.
  */
-export const SEO_RECOMMENDATIONS = {
-  /** Recommended title length, in Unicode code points. */
-  titleLength: { min: 30, max: 60 },
-  /** Recommended meta description length, in Unicode code points. */
-  metaDescriptionLength: { min: 70, max: 160 },
-} as const;
+export { SEO_RECOMMENDATIONS } from '@seo/shared';

@@ -47,7 +47,9 @@ export interface ScansController {
 export function createScansController(service: ScanService): ScansController {
   return {
     /**
-     * POST /api/scans: runs the scan synchronously (until Milestone 5) and returns it.
+     * POST /api/scans: runs the scan synchronously and returns it. A completed scan comes back
+     * with `reportStatus: 'pending'` when reports are enabled; the report is written in the
+     * background and appears on GET /api/scans/:id.
      * The scan isn't tied to the connection: if the client disconnects, it still finishes
      * and saves its result, and only the response is skipped.
      */
@@ -102,5 +104,10 @@ function toScanSummary(doc: ScanSummaryDocument): ScanSummary {
 }
 
 function toScan(doc: ScanDocument): Scan {
-  return { ...toScanSummary(doc), result: doc.result };
+  const report = doc.report ?? null;
+  return {
+    ...toScanSummary(doc),
+    result: doc.result,
+    report: report && { ...report, generatedAt: report.generatedAt.toISOString() },
+  };
 }

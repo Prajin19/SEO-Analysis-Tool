@@ -336,6 +336,32 @@ describe('/api/scans (in-memory MongoDB, local test server)', () => {
       expect((await asAlice(app).get('/api/scans?hostname=other.test')).body.items).toHaveLength(0);
     });
 
+    it('the hostname filter ignores a leading "www." in both directions', async () => {
+      const insert = (hostname: string) =>
+        scans().insertOne({
+          userId: alice.owner.userId,
+          url: `https://${hostname}/`,
+          hostname,
+          scanStatus: 'running',
+          scanError: null,
+          reportStatus: null,
+          result: null,
+          createdAt: new Date(),
+          startedAt: new Date(),
+          completedAt: null,
+        });
+      await insert('www.youtube.com');
+      await insert('youtube.com');
+      await insert('music.youtube.com');
+      const hosts = async (q: string) =>
+        (await asAlice(app).get(`/api/scans?hostname=${q}`)).body.items
+          .map((s: { hostname: string }) => s.hostname)
+          .sort();
+      expect(await hosts('youtube.com')).toEqual(['www.youtube.com', 'youtube.com']);
+      expect(await hosts('WWW.YouTube.com')).toEqual(['www.youtube.com', 'youtube.com']);
+      expect(await hosts('music.youtube.com')).toEqual(['music.youtube.com']);
+    });
+
     it("never lists another owner's scans", async () => {
       await createScans(1);
       await scans().insertOne({

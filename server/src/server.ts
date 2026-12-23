@@ -14,6 +14,7 @@ import type { SessionConfig } from './lib/session.js';
 import { createScanRepository } from './models/scanRepository.js';
 import { createSafeHttp, type SafeHttpClient } from './net/safeHttp.js';
 import { connectRanking, type ConnectedRanking, type RankingOptions } from './queue/ranking.js';
+import { connectReports, type ConnectedReports, type ReportOptions } from './queue/reports.js';
 import { markInterruptedScans } from './services/interruptedScanCleanup.js';
 
 /**
@@ -24,7 +25,8 @@ import { markInterruptedScans } from './services/interruptedScanCleanup.js';
  * the safeHttp client → start Express → start the rank worker and scheduler, and tick once.
  * Cleanup runs before the server accepts requests, so it can't touch a scan started by this
  * process. If any step fails, everything already opened is closed again, in reverse order.
- * Scans stay synchronous; only rank checks run in the background.
+ * Scans stay synchronous; rank checks and reports (Milestone 6) run in the background, each
+ * with its own BullMQ queue and worker, started after the server is listening.
  *
  * **Graceful shutdown (`stop()`):**
  * 1. Stop accepting new connections, closing idle keep-alive connections as they appear.
@@ -61,6 +63,8 @@ export interface StartServerOptions {
    * tests of the HTTP API that don't need Redis leave it out.
    */
   ranking?: RankingOptions;
+  /** Report generation (queue + worker). Left out by tests that don't need it. */
+  reports?: ReportOptions;
   shutdownGraceMs?: number;
   log?: (message: string) => void;
   logError?: (message: string, err: unknown) => void;
@@ -88,6 +92,7 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
   let mongo: MongoConnection | undefined;
   let http: SafeHttpClient | undefined;
   let ranking: ConnectedRanking | undefined;
+  let reports: ConnectedReports | undefined;
   let server: Server | undefined;
 
   try {
@@ -103,10 +108,14 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
       // Fails fast (REDIS_UNAVAILABLE) before the server starts listening.
       ranking = await connectRanking({ mongo, options: options.ranking, log, logError });
     }
+    if (options.reports) {
+      reports = await connectReports({ db: mongo.db, options: options.reports, log, logError });
+    }
 
     http = createHttp();
     const inFlight = createInFlightTracker();
     const rankChecks = ranking;
+    const reportQueue = reports;
     const app = createApp({
       db: mongo.db,
       http,
@@ -118,6 +127,7 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
       // New keywords get their first check enqueued at once. Without rank tracking (only
       // HTTP tests leave it out; index.ts always enables it) they wait for a future tick.
       enqueueRankCheck: rankChecks ? (keywordId) => rankChecks.enqueueKeyword(keywordId) : null,
+      enqueueReport: reportQueue ? (scanId) => reportQueue.enqueue(scanId) : null,
     });
     if (!ranking) log('Rank tracking is disabled: no ranking options were given');
     const openServer = await listen(app, options.port, options.host);
@@ -125,10 +135,12 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
     const { port } = openServer.address() as AddressInfo;
 
     await ranking?.start();
+    await reports?.start();
 
     const openMongo = mongo;
     const openHttp = http;
     const openRanking = ranking;
+    const openReports = reports;
     let stopping: Promise<void> | undefined;
 
     async function shutdown(): Promise<void> {
@@ -139,6 +151,7 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
       const serverClosed = closeServer(openServer);
       const idleSweep = setInterval(() => openServer.closeIdleConnections(), 250);
       const workerStopped = openRanking?.stopWorker(deadline);
+      const reportWorkerStopped = openReports?.stopWorker(deadline);
 
       // 2. Wait for scans in progress (including ones whose client has left).
       const allFinished = await inFlight.waitForIdle(shutdownGraceMs);
@@ -162,7 +175,9 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
       //    connections, then the database. Past the deadline, outbound requests are aborted
       //    (destroy), because close() would wait for them to finish.
       await workerStopped;
+      await reportWorkerStopped;
       await openRanking?.close();
+      await openReports?.close();
       await (allFinished ? openHttp.close() : openHttp.destroy());
       await openMongo.close();
     }
@@ -180,6 +195,7 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
         openServer.closeAllConnections();
       });
     }
+    await reports?.close();
     await ranking?.close();
     await http
       ?.close()

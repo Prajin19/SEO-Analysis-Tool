@@ -1,5 +1,6 @@
 import {
   SCAN_LIST_LIMITS,
+  type Report,
   type ReportStatus,
   type ScanError,
   type ScanResult,
@@ -34,13 +35,24 @@ export interface ScanDocument {
   /** Separate from scanStatus; null until report generation exists (Milestone 6). */
   reportStatus: ReportStatus | null;
   result: ScanResult | null;
+  /**
+   * The stored report, set together with `reportStatus: 'completed'`. Optional because scans
+   * stored before Milestone 6 don't have the field at all.
+   */
+  report?: StoredReport | null;
   createdAt: Date;
   startedAt: Date;
   completedAt: Date | null;
 }
 
 /** A scan without its (large) result, as returned by `list()`. */
-export type ScanSummaryDocument = Omit<ScanDocument, 'result'>;
+/** A report as stored in MongoDB: like the API's, but with a real Date. */
+export type StoredReport = Omit<Report, 'generatedAt'> & { generatedAt: Date };
+
+export type ScanSummaryDocument = Omit<ScanDocument, 'result' | 'report'>;
+
+/** Report statuses from which the report job may (still) run. */
+const OPEN_REPORT_STATUSES: ReportStatus[] = ['pending', 'generating'];
 
 /** Whose data a call may see or change: always a real user (never null). */
 export interface Owner {
@@ -52,7 +64,7 @@ export interface ListOptions {
   limit: number;
   /** Id of the last scan on the previous page; omit for the first page. */
   cursor?: ObjectId;
-  /** Only scans for this hostname (compared lowercase). */
+  /** Only scans for this hostname (compared lowercase, a leading "www." ignored). */
   hostname?: string;
 }
 
@@ -75,6 +87,21 @@ export interface ScanRepository {
    * failed. Used only by interrupted-scan cleanup at startup. Returns how many changed.
    */
   failAllRunningScans(error: ScanError): Promise<number>;
+
+  // --- Report lifecycle (Milestone 6). The worker isn't acting for a user, so these take no
+  // owner; the job only ever carries the id of a scan the API created for its owner. ---------
+
+  /** null → pending, only for the owner's completed scan. False if nothing changed. */
+  requestReport(owner: Owner, id: ObjectId): Promise<boolean>;
+  findForReport(id: ObjectId): Promise<ScanDocument | null>;
+  /** pending/generating → generating. False if the report isn't open any more. */
+  markReportGenerating(id: ObjectId): Promise<boolean>;
+  /** generating → completed, storing the report. False if the scan wasn't generating. */
+  saveReport(id: ObjectId, report: StoredReport): Promise<boolean>;
+  /** pending/generating → failed. False if the report wasn't open. */
+  markReportFailed(id: ObjectId): Promise<boolean>;
+  /** Ids of scans whose report is still open (e.g. after a restart), oldest first. */
+  findOpenReports(limit: number): Promise<ObjectId[]>;
 }
 
 /** Parses a 24-character hex id; anything else (including other ObjectId forms) is null. */
@@ -141,14 +168,14 @@ export function createScanRepository(
         throw new RangeError(`limit must be an integer from 1 to ${SCAN_LIST_LIMITS.max}`);
       }
       const filter: Filter<ScanDocument> = { ...ownerFilter(owner) };
-      if (hostname !== undefined) filter.hostname = hostname.toLowerCase();
+      if (hostname !== undefined) filter.hostname = { $in: hostnameVariants(hostname) };
       if (cursor !== undefined) filter._id = { $lt: cursor };
 
       // Sort on the unique _id only: every scan has a distinct position, so pages never
       // overlap or skip a scan, even when many scans share the same timestamp. One extra
       // document is fetched to learn whether another page exists.
       const docs = await scans
-        .find(filter, { projection: { result: 0 } })
+        .find(filter, { projection: { result: 0, report: 0 } })
         .sort({ _id: -1 })
         .limit(limit + 1)
         .toArray();
@@ -165,5 +192,62 @@ export function createScanRepository(
       );
       return modifiedCount;
     },
+
+    async requestReport(owner, id) {
+      const { matchedCount } = await scans.updateOne(
+        { ...ownerFilter(owner), _id: id, scanStatus: 'completed', reportStatus: null },
+        { $set: { reportStatus: 'pending' } },
+      );
+      return matchedCount === 1;
+    },
+
+    findForReport: (id) => scans.findOne({ _id: id }),
+
+    async markReportGenerating(id) {
+      const { matchedCount } = await scans.updateOne(
+        { _id: id, scanStatus: 'completed', reportStatus: { $in: OPEN_REPORT_STATUSES } },
+        { $set: { reportStatus: 'generating' } },
+      );
+      return matchedCount === 1;
+    },
+
+    async saveReport(id, report) {
+      // Only from `generating`: a report that already completed is never overwritten.
+      const { matchedCount } = await scans.updateOne(
+        { _id: id, reportStatus: 'generating' },
+        { $set: { reportStatus: 'completed', report } },
+      );
+      return matchedCount === 1;
+    },
+
+    async markReportFailed(id) {
+      const { matchedCount } = await scans.updateOne(
+        { _id: id, reportStatus: { $in: OPEN_REPORT_STATUSES } },
+        { $set: { reportStatus: 'failed' } },
+      );
+      return matchedCount === 1;
+    },
+
+    async findOpenReports(limit) {
+      const docs = await scans
+        .find({ reportStatus: { $in: OPEN_REPORT_STATUSES } }, { projection: { _id: 1 } })
+        .sort({ _id: 1 })
+        .limit(limit)
+        .toArray();
+      return docs.map((doc) => doc._id);
+    },
   };
+}
+
+/**
+ * The stored hostnames a filter matches: the name with and without one leading "www.", so
+ * `example.com` also finds scans of `www.example.com` and the other way round. This is the
+ * same "www." rule the scanner uses for internal links (decision 008). Other subdomains are not
+ * included: `blog.example.com` is a different site. The (userId, hostname, _id) index still
+ * serves the query: MongoDB merges the two sorted index ranges.
+ */
+export function hostnameVariants(hostname: string): string[] {
+  const host = hostname.toLowerCase();
+  const bare = host.startsWith('www.') ? host.slice(4) : host;
+  return [bare, `www.${bare}`];
 }

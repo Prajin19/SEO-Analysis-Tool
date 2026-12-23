@@ -140,3 +140,49 @@ describe('ranking settings (the API server runs the rank worker)', () => {
     });
   });
 });
+
+describe('report settings (Milestone 6)', () => {
+  const GEMINI_KEY = randomBytes(20).toString('hex');
+
+  it('needs no Gemini key, and applies the model and cap defaults', () => {
+    const env = parseServerEnv(valid());
+    expect(env.GEMINI_API_KEY).toBeUndefined();
+    expect(env.GEMINI_MODEL).toBe('gemini-3.5-flash-lite');
+    expect(env.GEMINI_DAILY_CAP).toBe(200);
+  });
+
+  it('treats an empty GEMINI_API_KEY (as copied from .env.example) as not set', () => {
+    expect(parseServerEnv(valid({ GEMINI_API_KEY: '' })).GEMINI_API_KEY).toBeUndefined();
+  });
+
+  it('accepts a real-looking key, another model and another cap', () => {
+    const env = parseServerEnv(
+      valid({
+        GEMINI_API_KEY: GEMINI_KEY,
+        GEMINI_MODEL: 'gemini-3.8-flash',
+        GEMINI_DAILY_CAP: '20',
+      }),
+    );
+    expect(env.GEMINI_API_KEY).toBe(GEMINI_KEY);
+    expect(env.GEMINI_MODEL).toBe('gemini-3.8-flash');
+    expect(env.GEMINI_DAILY_CAP).toBe(20);
+  });
+
+  it.each([
+    [{ GEMINI_API_KEY: 'short' }, /GEMINI_API_KEY looks too short/],
+    [
+      { GEMINI_API_KEY: 'your-gemini-key-placeholder-123' },
+      /GEMINI_API_KEY looks like a placeholder/,
+    ],
+    [{ GEMINI_MODEL: 'models/../x' }, /GEMINI_MODEL must be a model id/],
+    [{ GEMINI_DAILY_CAP: '0' }, /GEMINI_DAILY_CAP must be at least 1/],
+    [{ GEMINI_DAILY_CAP: '1.5' }, /GEMINI_DAILY_CAP must be a whole number/],
+  ])('rejects %o', (overrides, message) => {
+    expect(problems(valid(overrides))).toMatch(message);
+  });
+
+  it('never puts the key value in an error message', () => {
+    const key = 'placeholder-but-long-enough-key';
+    expect(problems(valid({ GEMINI_API_KEY: key }))).not.toContain(key);
+  });
+});

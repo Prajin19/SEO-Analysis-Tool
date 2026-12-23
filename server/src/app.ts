@@ -28,7 +28,11 @@ import { createKeywordsRouter } from './routes/keywords.js';
 import { createScansRouter } from './routes/scans.js';
 import { createAuthService } from './services/authService.js';
 import { createKeywordService, type EnqueueRankCheck } from './services/keywordService.js';
-import { createScanService, type ScanFunction } from './services/scanService.js';
+import {
+  createScanService,
+  type EnqueueReport,
+  type ScanFunction,
+} from './services/scanService.js';
 
 export interface AppDeps {
   /** The database to use (Atlas in production, an in-memory server in tests). */
@@ -60,6 +64,8 @@ export interface AppDeps {
    * only callers without rank tracking (HTTP tests without Redis) pass `null`.
    */
   enqueueRankCheck: EnqueueRankCheck | null;
+  /** Queues a completed scan's report; null or left out: no reports (reportStatus stays null). */
+  enqueueReport?: EnqueueReport | null;
 }
 
 /**
@@ -79,6 +85,7 @@ export function createApp({
   logError = logErrorRedacted,
   inFlight,
   enqueueRankCheck,
+  enqueueReport = null,
 }: AppDeps): Express {
   const users = createUserRepository(db);
   const requireAuth = createRequireAuth({ users, key: session.key });
@@ -89,6 +96,7 @@ export function createApp({
     scan,
     logError,
     inFlight,
+    enqueueReport,
   });
 
   const keywordService = createKeywordService({

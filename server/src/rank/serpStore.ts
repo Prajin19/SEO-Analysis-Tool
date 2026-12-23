@@ -87,7 +87,7 @@ end
 return 0`;
 
 /** Counts a credit unless the cap is reached. Returns the new count, or -1 when full. */
-const RESERVE_CREDIT = `
+export const RESERVE_CREDIT = `
 local used = tonumber(redis.call('GET', KEYS[1]) or '0')
 if used >= tonumber(ARGV[1]) then
   return -1

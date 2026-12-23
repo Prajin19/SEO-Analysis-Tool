@@ -49,6 +49,7 @@ function scan(overrides: Partial<Scan> = {}): Scan {
     startedAt: T0,
     completedAt: T1,
     result,
+    report: null,
     ...overrides,
   };
 }

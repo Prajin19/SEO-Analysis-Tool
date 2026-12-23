@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { MAX_KEYWORDS_PER_USER } from '@seo/shared';
 import { MongoServerError, ObjectId, type ClientSession, type Db, type Filter } from 'mongodb';
 import { KEYWORDS_COLLECTION } from '../db/mongo.js';
 import { AppError } from '../lib/errors.js';
@@ -27,8 +28,11 @@ import type { Owner } from './scanRepository.js';
  * scheduler methods are system tasks used by the rank worker and are not owner-scoped.
  */
 
-/** At most this many keywords per user (plan decision D6): protects the Serper credits. */
-export const MAX_KEYWORDS_PER_USER = 3;
+/**
+ * At most this many keywords per user (plan decision D6): protects the Serper credits. Defined
+ * in `@seo/shared` so the web client enforces the same limit; re-exported here for callers.
+ */
+export { MAX_KEYWORDS_PER_USER };
 
 /** A lease older than this is stale and may be taken over or cleared. */
 export const LEASE_STALE_AFTER_MS = 15 * 60 * 1000;

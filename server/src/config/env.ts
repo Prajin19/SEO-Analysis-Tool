@@ -234,6 +234,46 @@ const SerperDailyCapSchema = z.preprocess(
     .default(50),
 );
 
+// ---------------------------------------------------------------------------------------------
+// Reports (Milestone 6). GEMINI_API_KEY is optional: without it every report is the rules-based
+// report, so the app works (and its tests run) with no AI account at all.
+// ---------------------------------------------------------------------------------------------
+
+export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+
+const GeminiApiKeySchema = z.preprocess(
+  emptyAsUnset,
+  z
+    .string()
+    .min(20, 'GEMINI_API_KEY looks too short to be a real key')
+    .regex(/^\S+$/, 'GEMINI_API_KEY must not contain spaces')
+    .refine((value) => !PLACEHOLDER_WORDS.some((word) => value.toLowerCase().includes(word)), {
+      message: 'GEMINI_API_KEY looks like a placeholder',
+    })
+    .optional(),
+);
+
+const GeminiModelSchema = z.preprocess(
+  emptyAsUnset,
+  z
+    .string()
+    .regex(
+      /^[a-z0-9][a-z0-9.-]{0,63}$/,
+      'GEMINI_MODEL must be a model id such as gemini-3.5-flash-lite (lowercase letters, digits, dots, dashes)',
+    )
+    .default(DEFAULT_GEMINI_MODEL),
+);
+
+const GeminiDailyCapSchema = z.preprocess(
+  emptyAsUnset,
+  z.coerce
+    .number({ error: 'GEMINI_DAILY_CAP must be a whole number' })
+    .int('GEMINI_DAILY_CAP must be a whole number')
+    .min(1, 'GEMINI_DAILY_CAP must be at least 1')
+    .max(10_000, 'GEMINI_DAILY_CAP must be at most 10000')
+    .default(200),
+);
+
 export const serverEnvSchema = envSchema
   .extend({
     JWT_SECRET: JwtSecretSchema,
@@ -258,6 +298,12 @@ export const serverEnvSchema = envSchema
     RANK_CHECK_INTERVAL_HOURS: RankIntervalSchema,
     /** Most Serper requests allowed per UTC day, across the whole app (default 50). */
     SERPER_DAILY_CAP: SerperDailyCapSchema,
+    /** Gemini API key for AI reports; optional (without it, reports are rules-based). Never logged. */
+    GEMINI_API_KEY: GeminiApiKeySchema,
+    /** Gemini model id (default gemini-3.5-flash-lite). */
+    GEMINI_MODEL: GeminiModelSchema,
+    /** Most Gemini calls per UTC day, across the whole app (default 200). */
+    GEMINI_DAILY_CAP: GeminiDailyCapSchema,
   })
   .refine(
     (env) =>

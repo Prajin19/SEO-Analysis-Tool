@@ -9,6 +9,8 @@ describe('isPublicAddress', () => {
     ['2001:4860:4860::8888', 'public IPv6 (Google DNS)'],
     ['2606:4700:4700::1111', 'public IPv6 (Cloudflare DNS)'],
     ['::ffff:8.8.8.8', 'IPv4-mapped IPv6 wrapping a public IPv4'],
+    ['64:ff9b::d818:3910', 'NAT64 (DNS64) wrapping public 216.24.57.16'],
+    ['64:ff9b::808:808', 'NAT64 wrapping public 8.8.8.8'],
   ])('allows %s (%s)', (ip) => {
     expect(isPublicAddress(ip)).toBe(true);
   });
@@ -44,6 +46,10 @@ describe('isPublicAddress', () => {
     ['::ffff:10.0.0.1', 'IPv4-mapped private'],
     ['2002:7f00:1::', '6to4 embedding 127.0.0.1'],
     ['64:ff9b::a00:1', 'NAT64 embedding 10.0.0.1'],
+    ['64:ff9b::7f00:1', 'NAT64 embedding 127.0.0.1'],
+    ['64:ff9b::a9fe:a9fe', 'NAT64 embedding the 169.254.169.254 metadata endpoint'],
+    ['64:ff9b::c0a8:101', 'NAT64 embedding 192.168.1.1'],
+    ['64:ff9b:1::808:808', 'local-use NAT64 64:ff9b:1::/48 (not unwrapped)'],
     ['2001::1', 'Teredo'],
   ])('blocks %s (%s)', (ip) => {
     expect(isPublicAddress(ip)).toBe(false);

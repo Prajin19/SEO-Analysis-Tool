@@ -33,6 +33,9 @@ import { runScan } from '../scanner/runScan.js';
 
 export type ScanFunction = (client: SafeHttpClient, url: string) => Promise<ScanResult>;
 
+/** Queues a completed scan's report job (BullMQ). */
+export type EnqueueReport = (scanId: ObjectId) => Promise<void>;
+
 export interface ScanServiceDeps {
   repo: ScanRepository;
   http: SafeHttpClient;
@@ -42,6 +45,11 @@ export interface ScanServiceDeps {
   logError?: (message: string, err: unknown) => void;
   /** Tracks scans in progress, so shutdown can wait for them (default: a private tracker). */
   inFlight?: InFlightTracker;
+  /**
+   * Report generation (Milestone 6). When set, a completed scan's report is requested
+   * (`reportStatus: 'pending'`) and its job queued. null leaves `reportStatus` null.
+   */
+  enqueueReport?: EnqueueReport | null;
 }
 
 export interface ScanService {
@@ -65,7 +73,22 @@ export function createScanService({
   scan = runScan,
   logError = logErrorRedacted,
   inFlight = createInFlightTracker(),
+  enqueueReport = null,
 }: ScanServiceDeps): ScanService {
+  /**
+   * Marks the report pending, then queues its job. Never fails the scan request: if the
+   * queue is unreachable the report stays `pending`, and the next startup queues it again.
+   */
+  async function requestReport(owner: Owner, id: ObjectId): Promise<void> {
+    if (!enqueueReport) return;
+    if (!(await repo.requestReport(owner, id))) return;
+    try {
+      await enqueueReport(id);
+    } catch (err) {
+      logError('Could not queue the report job; it will be queued again at startup', err);
+    }
+  }
+
   /** Phase 1: scanning. Never throws; every scanner error becomes an outcome. */
   async function scanUrl(url: string): Promise<ScanOutcome> {
     try {
@@ -91,6 +114,7 @@ export function createScanService({
       ? await repo.markCompleted(owner, scanDoc._id, outcome.result)
       : await repo.markFailed(owner, scanDoc._id, outcome.error);
     if (!saved) throw stateConflict(scanDoc._id);
+    if (outcome.ok) await requestReport(owner, scanDoc._id);
 
     const finished = await repo.findById(owner, scanDoc._id);
     if (!finished) throw stateConflict(scanDoc._id);

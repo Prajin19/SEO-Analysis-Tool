@@ -22,6 +22,11 @@ async function main(): Promise<void> {
       intervalHours: env.RANK_CHECK_INTERVAL_HOURS,
       dailyCap: env.SERPER_DAILY_CAP,
     },
+    reports: {
+      redisUrl: env.REDIS_URL,
+      gemini: env.GEMINI_API_KEY ? { apiKey: env.GEMINI_API_KEY, model: env.GEMINI_MODEL } : null,
+      dailyCap: env.GEMINI_DAILY_CAP,
+    },
   });
   console.log(
     `API listening on http://localhost:${server.port} (NODE_ENV=${env.NODE_ENV}, database "${env.MONGODB_DB_NAME}")`,
@@ -35,7 +40,7 @@ async function main(): Promise<void> {
     }
     shuttingDown = true;
     console.log(
-      `${signal} received: shutting down (waiting for scans and rank jobs in progress)...`,
+      `${signal} received: shutting down (waiting for scans, rank checks and reports in progress)...`,
     );
     server.stop().then(
       () => {
