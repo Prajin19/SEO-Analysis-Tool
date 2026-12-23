@@ -40,6 +40,11 @@
   --warn-mark: #a16207;
   --info: #5e6266;
   --neutral: #8a8d91;
+  /* Chart series: distinguishable with the common kinds of colour blindness, 3:1 on cards. */
+  --chart-1: #2a6fdb;
+  --chart-2: #c2571a;
+  --chart-3: #00856f;
+  --chart-4: #8a3fa0;
   /* Shape and rhythm */
   --radius: 4px;
   --radius-card: 2px;
@@ -868,6 +873,80 @@ th[scope='row'] {
   min-height: 300px;
 }
 
+/* Dashboard charts */
+
+.chart-plot {
+  width: 100%;
+  font-size: 0.875rem;
+}
+
+.chart-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 1.25rem;
+  margin: 0 0 0.75rem;
+  padding: 0;
+  list-style: none;
+  font-size: 0.875rem;
+}
+
+.chart-key li {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  overflow-wrap: anywhere;
+}
+
+.chart-key svg {
+  flex: none;
+}
+
+.chart-note {
+  margin: 0.75rem 0 0;
+  font-size: 0.875rem;
+}
+
+.chart-tip {
+  max-width: 18rem;
+  padding: 0.6rem 0.75rem;
+  background: var(--field);
+  border: 1px solid var(--border);
+  font-size: 0.8125rem;
+}
+
+.change-list {
+  margin: 0.75rem 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.875rem;
+}
+
+.change-list li + li {
+  margin-top: 0.4rem;
+}
+
+.grid-3 {
+  display: grid;
+  gap: var(--space);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+}
+
+.dashboard-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: 0 1rem;
+}
+
+.dashboard-filters > * {
+  margin-bottom: var(--space);
+}
+
+.dashboard-filters .field {
+  flex: 0 1 16rem;
+}
+
 /* Key to the Google update markers on the ranking chart */
 
 .updates {
@@ -1069,6 +1148,12 @@ button.view-switch__option {
   font-size: 1.75rem;
   line-height: 1.1;
   letter-spacing: -0.03em;
+}
+
+.stat__value small {
+  font-size: 0.875rem;
+  letter-spacing: 0;
+  color: var(--muted);
 }
 
 .stat__value--pass {

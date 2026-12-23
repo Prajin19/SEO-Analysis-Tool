@@ -11,6 +11,13 @@ export function formatDate(iso: string): string {
   return dateOnly.format(new Date(iso));
 }
 
+const shortDay = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
+
+/** Day and month only, for chart axes. */
+export function formatShortDay(time: number): string {
+  return shortDay.format(time);
+}
+
 const calendarDay = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' });
 
 /** A calendar day (YYYY-MM-DD) with no time: read and shown in UTC, so it is never shifted. */

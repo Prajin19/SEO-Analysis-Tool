@@ -51,6 +51,12 @@ export type StoredReport = Omit<Report, 'generatedAt'> & { generatedAt: Date };
 
 export type ScanSummaryDocument = Omit<ScanDocument, 'result' | 'report'>;
 
+/** A completed scan: its result and completion time are always there. */
+export type CompletedScan = Omit<ScanDocument, 'report' | 'result' | 'completedAt'> & {
+  result: ScanResult;
+  completedAt: Date;
+};
+
 /** Report statuses from which the report job may (still) run. */
 const OPEN_REPORT_STATUSES: ReportStatus[] = ['pending', 'generating'];
 
@@ -82,6 +88,8 @@ export interface ScanRepository {
   markFailed(owner: Owner, id: ObjectId, error: ScanError): Promise<boolean>;
   findById(owner: Owner, id: ObjectId): Promise<ScanDocument | null>;
   list(owner: Owner, options: ListOptions): Promise<ScanPage>;
+  /** The owner's newest completed scans with their results, optionally only since `from`. */
+  listCompleted(owner: Owner, options: { limit: number; from?: Date }): Promise<CompletedScan[]>;
   /**
    * SYSTEM TASK, not owner-scoped: marks every scan still `running`, for every user, as
    * failed. Used only by interrupted-scan cleanup. Returns how many changed.
@@ -185,6 +193,20 @@ export function createScanRepository(
       const hasMore = docs.length > limit;
       return { items, nextCursor: hasMore ? (items.at(-1)?._id ?? null) : null };
     },
+
+    listCompleted: (owner, { limit, from }) =>
+      scans
+        .find<CompletedScan>(
+          {
+            ...ownerFilter(owner),
+            scanStatus: 'completed',
+            ...(from ? { completedAt: { $gte: from } } : {}),
+          },
+          { projection: { report: 0 } },
+        )
+        .sort({ _id: -1 })
+        .limit(limit)
+        .toArray(),
 
     async failAllRunningScans(error, startedBefore) {
       const { modifiedCount } = await scans.updateMany(

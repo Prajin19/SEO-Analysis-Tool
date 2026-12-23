@@ -1,29 +1,68 @@
-import { MAX_KEYWORDS_PER_USER, type Keyword } from '@seo/shared';
-import { useQuery } from '@tanstack/react-query';
-import { Link } from 'react-router';
+import type { Keyword } from '@seo/shared';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { lazy, Suspense } from 'react';
+import { Link, useSearchParams } from 'react-router';
 import { keywordsApi, queryKeys, scansApi } from '../api/endpoints';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
-import { StatTile, StatTiles } from '../components/StatTile';
-import { KeywordSummaryList } from '../features/keywords/KeywordSummaryList';
-import { keywordStats } from '../features/keywords/rankStats';
-import { LatestScoreTile } from '../features/scan/LatestScoreTile';
-import { ScanList } from '../features/scan/ScanList';
+import { DashboardTiles } from '../features/dashboard/DashboardTiles';
+import { keywordIsForSite, siteOf, sitesOf } from '../features/dashboard/trendStats';
 import { keywordRefetchInterval } from '../features/keywords/keywordPolling';
+import { KeywordSummaryList } from '../features/keywords/KeywordSummaryList';
+import { PeriodPicker } from '../features/keywords/PeriodPicker';
+import { DEFAULT_PERIOD, parsePeriod, periodStartDay } from '../features/keywords/periods';
+import { useKeywordHistories } from '../features/keywords/useKeywordHistories';
+import { ScanList } from '../features/scan/ScanList';
+import { localDayRange } from '../lib/format';
 import { useDocumentTitle } from '../lib/useDocumentTitle';
 
 const RECENT = 5;
+const NO_KEYWORDS: Keyword[] = [];
+
+const DashboardCharts = lazy(() =>
+  import('../features/dashboard/DashboardCharts').then((m) => ({ default: m.DashboardCharts })),
+);
 
 export function DashboardPage() {
   useDocumentTitle('Dashboard');
+  // The filters live in the URL (?period=7&site=example.com), like the app's other filters.
+  const [params, setParams] = useSearchParams();
+  const period = parsePeriod(params.get('period'));
+  const fromDay = periodStartDay(period);
+  const { from } = localDayRange(fromDay, '');
+
   const scans = useQuery({
     queryKey: [...queryKeys.scans(), 'recent'],
     queryFn: () => scansApi.list({ limit: RECENT }),
+  });
+  const trends = useQuery({
+    queryKey: [...queryKeys.scans(), 'trends', from],
+    queryFn: () => scansApi.trends(from),
+    placeholderData: keepPreviousData, // the charts don't vanish while another period loads
   });
   const keywords = useQuery({
     queryKey: queryKeys.keywords,
     queryFn: keywordsApi.list,
     refetchInterval: (query) => keywordRefetchInterval(query.state.data),
   });
+  const histories = useKeywordHistories(keywords.data ?? NO_KEYWORDS, fromDay);
+
+  const sites = trends.data ? sitesOf(trends.data.items) : [];
+  const site = params.get('site') ?? '';
+  const points = trends.data?.items.filter((p) => !site || siteOf(p.hostname) === site);
+  const siteKeywords = keywords.data?.filter((k) => !site || keywordIsForSite(k, site));
+  const siteHistories = histories.filter(({ keyword }) => siteKeywords?.includes(keyword));
+
+  function setFilter(name: 'period' | 'site', value: string) {
+    setParams(
+      (current) => {
+        const next = new URLSearchParams(current);
+        if (value) next.set(name, value);
+        else next.delete(name);
+        return next;
+      },
+      { replace: true },
+    );
+  }
 
   return (
     <>
@@ -33,14 +72,51 @@ export function DashboardPage() {
           New scan
         </Link>
       </div>
-      <StatTiles label="Summary">
-        {scans.data ? (
-          <LatestScoreTile scans={scans.data.items} />
-        ) : (
-          <StatTile label="Latest scan score" {...placeholder(scans.isError)} />
-        )}
-        <KeywordTiles keywords={keywords.data} failed={keywords.isError} />
-      </StatTiles>
+      <div className="dashboard-filters">
+        <PeriodPicker
+          value={period}
+          onChange={(next) => setFilter('period', next === DEFAULT_PERIOD ? '' : String(next))}
+        />
+        <div className="field">
+          <label htmlFor="site">Site</label>
+          <select id="site" value={site} onChange={(e) => setFilter('site', e.target.value)}>
+            <option value="">All sites</option>
+            {/* A site from the address bar stays selectable when this period has no scan of it. */}
+            {(site && !sites.includes(site) ? [site, ...sites] : sites).map((name) => (
+              <option key={name}>{name}</option>
+            ))}
+          </select>
+        </div>
+      </div>
+      <DashboardTiles
+        points={points ? { data: points } : { data: undefined, failed: trends.isError }}
+        keywords={
+          siteKeywords ? { data: siteKeywords } : { data: undefined, failed: keywords.isError }
+        }
+      />
+      {trends.isError && <ErrorState error={trends.error} onRetry={() => void trends.refetch()} />}
+      {trends.data?.truncated && (
+        <p className="muted">
+          This period has more scans than the charts can show; they cover the latest{' '}
+          {trends.data.items.length}.
+        </p>
+      )}
+      {siteHistories.some((h) => h.status === 'error') && (
+        <p className="muted">
+          Some ranking histories couldn’t be loaded, so the charts leave them out.
+        </p>
+      )}
+      {trends.isPending || siteHistories.some((h) => h.status === 'loading') ? (
+        <LoadingState label="Loading charts…" />
+      ) : (
+        <Suspense fallback={<LoadingState label="Loading charts…" />}>
+          <DashboardCharts
+            points={points ?? []}
+            allSites={sites}
+            histories={siteHistories.filter((h) => h.status === 'ready')}
+          />
+        </Suspense>
+      )}
       <div className="grid-2">
         <section className="card" aria-labelledby="recent-scans">
           <div className="card__header">
@@ -85,43 +161,6 @@ export function DashboardPage() {
           )}
         </section>
       </div>
-    </>
-  );
-}
-
-/** A tile whose data isn't there. The sections below show the error itself, with a retry. */
-function placeholder(failed: boolean) {
-  return failed ? { value: '—', note: 'Couldn’t load' } : { value: '…', note: 'Loading' };
-}
-
-function KeywordTiles({ keywords, failed }: { keywords?: Keyword[]; failed: boolean }) {
-  if (!keywords) {
-    return (
-      <>
-        <StatTile label="Keywords tracked" {...placeholder(failed)} />
-        <StatTile label="In the top 10" {...placeholder(failed)} />
-        <StatTile label="Average position" {...placeholder(failed)} />
-      </>
-    );
-  }
-  const { checked, inTop10, average } = keywordStats(keywords);
-  return (
-    <>
-      <StatTile
-        label="Keywords tracked"
-        value={keywords.length}
-        note={`of ${MAX_KEYWORDS_PER_USER} allowed`}
-      />
-      <StatTile
-        label="In the top 10"
-        value={checked === 0 ? '—' : inTop10}
-        note={checked === 0 ? 'No checks yet' : `of ${checked} checked`}
-      />
-      <StatTile
-        label="Average position"
-        value={average === null ? '—' : average.toFixed(1)}
-        note={average === null ? 'Nothing in the top 10' : 'Top 10 keywords only'}
-      />
     </>
   );
 }

@@ -11,7 +11,7 @@ import {
   keywordStats,
   rankChange,
 } from '../src/features/keywords/rankStats';
-import { completedScan, keyword, scanSummary } from './fixtures';
+import { keyword } from './fixtures';
 import { API, apiError, server } from './msw';
 import { loggedIn, renderApp } from './render';
 // App loads this page on demand. Importing it here first keeps that slow import (it includes the
@@ -71,57 +71,6 @@ describe('rankStats', () => {
       inTop10: 1,
       average: 3,
     });
-  });
-});
-
-describe('dashboard tiles', () => {
-  function dashboard(scans: ReturnType<typeof scanSummary>[], keywords = [keyword()]) {
-    loggedIn();
-    server.use(
-      http.get(`${API}/scans`, () => HttpResponse.json({ items: scans, nextCursor: null })),
-      http.get(`${API}/keywords`, () => HttpResponse.json({ items: keywords })),
-    );
-  }
-
-  it('scores the newest completed scan and summarizes keywords', async () => {
-    const failed = scanSummary({
-      scanStatus: 'failed',
-      scanError: { code: 'TIMEOUT', message: 'Timed out' },
-    });
-    const summary = scanSummary();
-    const scan = completedScan(summary);
-    dashboard([failed, summary], [keyword(), keyword({ lastPosition: null })]);
-    const requested: unknown[] = [];
-    server.use(
-      http.get(`${API}/scans/:id`, ({ params }) => {
-        requested.push(params.id);
-        return HttpResponse.json(scan);
-      }),
-    );
-    renderApp('/');
-
-    // The fixture page scores 80 (see dashboard.test.tsx).
-    expect(await screen.findByText(/of 100, needs work/)).toBeInTheDocument();
-    expect(await tile('Summary', 'Latest scan score')).toHaveTextContent('80');
-    expect(requested).toEqual([scan.id]);
-    expect(await tile('Summary', 'Keywords tracked')).toHaveTextContent('2of 3 allowed');
-    expect(await tile('Summary', 'In the top 10')).toHaveTextContent('1of 2 checked');
-    expect(await tile('Summary', 'Average position')).toHaveTextContent('3.0');
-  });
-
-  it('explains empty tiles for a new account', async () => {
-    dashboard([], []);
-    renderApp('/');
-    expect(await screen.findByText('No recent completed scan')).toBeInTheDocument();
-    expect(await screen.findByText('No checks yet')).toBeInTheDocument();
-  });
-
-  it('keeps the rest of the page when the scan behind the score fails to load', async () => {
-    dashboard([scanSummary()]);
-    server.use(http.get(`${API}/scans/:id`, () => apiError(500, 'INTERNAL', 'Oops')));
-    renderApp('/');
-    expect(await screen.findByText('Couldn’t load the scan')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Recent scans' })).toBeInTheDocument();
   });
 });
 

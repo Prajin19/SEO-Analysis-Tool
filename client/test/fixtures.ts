@@ -1,4 +1,4 @@
-import type { Keyword, Scan, ScanResult, ScanSummary } from '@seo/shared';
+import type { Keyword, Scan, ScanResult, ScanSummary, ScanTrendPoint } from '@seo/shared';
 
 export const USER = {
   id: '665f1c2e9b1d4a0012345678',
@@ -91,6 +91,31 @@ export function keyword(overrides: Partial<Keyword> = {}): Keyword {
     nextCheckAt: '2026-11-29T12:00:00.000Z',
     lastCheckedAt: '2026-11-29T06:05:00.000Z',
     lastPosition: 3,
+    ...overrides,
+  };
+}
+
+/** One scan on the dashboard's charts: everything passes unless overridden. */
+export function trendPoint(overrides: Partial<ScanTrendPoint> = {}): ScanTrendPoint {
+  return {
+    id: id(),
+    url: 'https://example.com/',
+    hostname: 'example.com',
+    completedAt: '2026-11-29T06:00:02.000Z',
+    score: 100,
+    sections: {
+      title: 'pass',
+      metaDescription: 'pass',
+      headings: 'pass',
+      canonical: 'pass',
+      images: 'pass',
+      links: 'pass',
+      performance: 'pass',
+      indexing: 'pass',
+    },
+    ttfbMs: 250,
+    totalMs: 400,
+    htmlBytes: 20_480,
     ...overrides,
   };
 }

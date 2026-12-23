@@ -215,20 +215,21 @@ new jobs, lets scans and rank checks in progress finish (up to 45 s), then close
 HTTP client and MongoDB. Pressing Ctrl+C a second time exits immediately. Secrets, the
 connection strings and the Serper key are never logged.
 
-| Method | Path                                                      | Session  | Result                                                            |
-| ------ | --------------------------------------------------------- | -------- | ----------------------------------------------------------------- |
-| GET    | `/api/health`                                             | public   | `200 {"status":"ok","db":"up"}`, or `503`                         |
-| POST   | `/api/auth/register` with `{"email","password"}`          | —        | `201 {"user"}` + session cookie; `409 EMAIL_TAKEN`                |
-| POST   | `/api/auth/login` with `{"email","password"}`             | —        | `200 {"user"}` + session cookie; `401`                            |
-| POST   | `/api/auth/logout` (no body)                              | optional | `204`, cookie cleared                                             |
-| GET    | `/api/auth/me`                                            | required | `200 {"user"}`, or `401`                                          |
-| POST   | `/api/scans` with `{"url": "https://…"}`                  | required | `201` with the scan (`completed` or `failed`)                     |
-| GET    | `/api/scans?limit=20&cursor=<id>&hostname=<host>`         | required | `200 {"items": [...], "nextCursor": …}`                           |
-| GET    | `/api/scans/:id`                                          | required | `200` with the full scan, or `404`                                |
-| POST   | `/api/keywords` with `{"term","targetDomain","country?"}` | required | `201` with the keyword; `409 KEYWORD_EXISTS`; `422 KEYWORD_LIMIT` |
-| GET    | `/api/keywords`                                           | required | `200 {"items": [...]}`, oldest first                              |
-| DELETE | `/api/keywords/:id`                                       | required | `204`, or `404`                                                   |
-| GET    | `/api/keywords/:id/rankings?from=<iso>&to=<iso>`          | required | `200 {"items": [...]}`, newest first, or `404`                    |
+| Method | Path                                                      | Session  | Result                                                                            |
+| ------ | --------------------------------------------------------- | -------- | --------------------------------------------------------------------------------- |
+| GET    | `/api/health`                                             | public   | `200 {"status":"ok","db":"up"}`, or `503`                                         |
+| POST   | `/api/auth/register` with `{"email","password"}`          | —        | `201 {"user"}` + session cookie; `409 EMAIL_TAKEN`                                |
+| POST   | `/api/auth/login` with `{"email","password"}`             | —        | `200 {"user"}` + session cookie; `401`                                            |
+| POST   | `/api/auth/logout` (no body)                              | optional | `204`, cookie cleared                                                             |
+| GET    | `/api/auth/me`                                            | required | `200 {"user"}`, or `401`                                                          |
+| POST   | `/api/scans` with `{"url": "https://…"}`                  | required | `201` with the scan (`completed` or `failed`)                                     |
+| GET    | `/api/scans?limit=20&cursor=<id>&hostname=<host>`         | required | `200 {"items": [...], "nextCursor": …}`                                           |
+| GET    | `/api/scans/trends?from=<ISO time>`                       | required | `200 {"items": [...], "truncated": false}`: scores and timings of completed scans |
+| GET    | `/api/scans/:id`                                          | required | `200` with the full scan, or `404`                                                |
+| POST   | `/api/keywords` with `{"term","targetDomain","country?"}` | required | `201` with the keyword; `409 KEYWORD_EXISTS`; `422 KEYWORD_LIMIT`                 |
+| GET    | `/api/keywords`                                           | required | `200 {"items": [...]}`, oldest first                                              |
+| DELETE | `/api/keywords/:id`                                       | required | `204`, or `404`                                                                   |
+| GET    | `/api/keywords/:id/rankings?from=<iso>&to=<iso>`          | required | `200 {"items": [...]}`, newest first, or `404`                                    |
 
 `user` is `{ "id", "email", "createdAt" }`. Passwords and their hashes are never returned.
 

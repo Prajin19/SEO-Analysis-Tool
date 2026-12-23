@@ -734,3 +734,34 @@ ones, so its password is the main protection.
 - Running the jobs inside the request without a queue: simpler, but a crash would lose the job, and
   retries and duplicate protection would have to be rebuilt.
 - A paid server with Docker Compose: no limits on running time, but a monthly bill.
+
+## 030: A dashboard of charts from our own data
+
+**Decision:** The dashboard shows eight charts built from the user's scans and ranking checks. The
+ideas come from the open-source SEO-Dashboard project: scores per site, positions with Google
+updates marked, winners and losers, and how measurements relate.
+
+- **One small request for scans.** `GET /api/scans/trends` returns only the plotted numbers of the
+  newest 200 completed scans in the period, and says when older ones are left out.
+- **Scores are computed when asked for**, with the same shared function as the scan page. A changed
+  scoring rule then applies to old scans too, and the two pages can't disagree.
+- **Each page counts once** in the cards and the section chart, by its latest scan. Otherwise a page
+  scanned ten times would outweigh nine others.
+- **Unknown stays unknown.** Entering or leaving the top 10 has no number of places, so it is named
+  but gets no bar. A correlation needs at least 5 scans.
+- **Colors belong to a site or keyword** and stay the same when others are filtered out. Lines also
+  differ in dash pattern.
+- **The charts load after the cards**, because the chart library is most of the bundle.
+
+**Left out:** clicks, impressions and click-through rate, which the original shows. They come from
+Google Search Console and need a verified site. We don't show made-up numbers in their place.
+
+**Costs we accept:** the server reads full scan results to score them, at most 201 per request.
+The chart shows at most four sites at once; the site filter reaches the rest.
+
+**Alternatives considered:**
+
+- Loading every scan in full in the browser: no new endpoint, but one request per scan.
+- Storing the score with each scan: faster, but old scores would go stale when a rule changes.
+- One chart with two scales, such as score and speed: it suggests a link that depends only on how
+  the scales are drawn. Scatter plots show the link itself.

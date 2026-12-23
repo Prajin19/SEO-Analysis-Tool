@@ -1,8 +1,15 @@
-import { HttpResponse } from 'msw';
+import { HttpResponse, http } from 'msw';
 import { setupServer } from 'msw/node';
 
-/** The mock network for all tests; each test adds the handlers it needs with `server.use`. */
-export const server = setupServer();
+export const API = 'http://localhost:5173/api';
+
+/**
+ * The mock network for all tests; each test adds the handlers it needs with `server.use`. Many
+ * tests pass through the dashboard, so its chart data has a default: no scans.
+ */
+export const server = setupServer(
+  http.get(`${API}/scans/trends`, () => HttpResponse.json({ items: [], truncated: false })),
+);
 
 /** The API's error shape, with an optional status and headers. */
 export function apiError(
@@ -16,5 +23,3 @@ export function apiError(
     { status, headers: init.headers },
   );
 }
-
-export const API = 'http://localhost:5173/api';

@@ -21,7 +21,7 @@
   <b><a href="https://prajin19-seo-analyzer.vercel.app">Open the live app</a></b> &nbsp;·&nbsp; create an account, then scan any public page
 </p>
 
-<sub>1,252 tests, 29 documented design decisions and 1 command to run it</sub>
+<sub>1,267 tests, 30 documented design decisions and 1 command to run it</sub>
 
 > **Featured snippet**
 >
@@ -87,15 +87,15 @@ band and is never drawn as a zero.
 
 <sub>seo-analyzer › more results</sub>
 
-| Feature                  | What it does                                                                        |
-| ------------------------ | ----------------------------------------------------------------------------------- |
-| **Dashboard**            | Latest score, keywords in the top 10, average position and recent scans on one page |
-| **Winners and losers**   | A sortable Change column shows which keywords moved most over 7, 30 or 90 days      |
-| **CSV export**           | Downloads the history on screen, with spreadsheet formula injection neutralized     |
-| **Scan history**         | Every scan you've run, filtered by website and loaded page by page                  |
-| **Details view**         | All eight sections with the raw measurements behind each verdict                    |
-| **Private accounts**     | Each user sees only their own scans and keywords                                    |
-| **Accessible by design** | Status is never shown by color alone, and charts have a text summary and a table    |
+| Feature                  | What it does                                                                      |
+| ------------------------ | --------------------------------------------------------------------------------- |
+| **Dashboard**            | Eight charts of scores, rankings, problems and speed, filtered by site and period |
+| **Winners and losers**   | A sortable Change column shows which keywords moved most over 7, 30 or 90 days    |
+| **CSV export**           | Downloads the history on screen, with spreadsheet formula injection neutralized   |
+| **Scan history**         | Every scan you've run, filtered by website and loaded page by page                |
+| **Details view**         | All eight sections with the raw measurements behind each verdict                  |
+| **Private accounts**     | Each user sees only their own scans and keywords                                  |
+| **Accessible by design** | Status is never shown by color alone, and every chart has a text summary          |
 
 <details>
 <summary><b>More screenshots:</b> dashboard, keywords, details, scan history</summary>
@@ -103,7 +103,11 @@ band and is never drawn as a zero.
 
 **Dashboard**
 
-![Dashboard with summary tiles, recent scans and tracked keywords](docs/assets/dashboard.png)
+Sample data. Dashed lines and shading mark when Google was rolling out a ranking update.
+
+![Dashboard with summary cards, the score of each site over time and keyword positions](docs/assets/dashboard.png)
+
+![Winners and losers, health by section, page loading time and scatter plots](docs/assets/dashboard-charts.png)
 
 **Keywords, with the change over 30 days**
 
@@ -227,7 +231,7 @@ docs/     Reference, local setup guide and decision log
 | **3** | **One result per slot, even after a crash** | Fixed job ids, leases with fencing tokens, and a single transaction mean retries and restarts can't store a duplicate.                                                                                                                                                                         |
 | **4** | **A bill that can't run away**              | Paid calls go through a cache, a lock that lets one caller through, and an atomic daily cap.                                                                                                                                                                                                   |
 | **5** | **It admits what it doesn't know**          | Unverified links aren't called broken, missing rankings aren't drawn as numbers, and server timing isn't passed off as Core Web Vitals.                                                                                                                                                        |
-| **6** | **Every decision is written down**          | [29 decision records](docs/decisions.md) give the reason for each choice and the alternatives that were turned down.                                                                                                                                                                           |
+| **6** | **Every decision is written down**          | [30 decision records](docs/decisions.md) give the reason for each choice and the alternatives that were turned down.                                                                                                                                                                           |
 
 <details>
 <summary><b>Security at a glance</b></summary>
@@ -322,8 +326,8 @@ npm run scan -w server -- https://example.com
 
 |            |                                                                                                                     |
 | ---------- | ------------------------------------------------------------------------------------------------------------------- |
-| **1,252**  | automated tests (1,121 server, 131 client), all run on every push against a real Redis                              |
-| **13,200** | lines of test code for 13,100 lines of application code                                                             |
+| **1,267**  | automated tests (1,125 server, 142 client), all run on every push against a real Redis                              |
+| **13,600** | lines of test code for 14,300 lines of application code                                                             |
 | **0**      | real external services called by the tests                                                                          |
 | **2**      | CI jobs: one for lint, formatting, types and tests, and one that builds the Docker stack and tests it through nginx |
 

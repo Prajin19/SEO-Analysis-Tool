@@ -11,6 +11,7 @@ export function createScansRouter(
   router.use(requireAuth);
   router.post('/', scanRateLimit, controller.create); // per user, after requireAuth
   router.get('/', controller.list);
+  router.get('/trends', controller.trends); // before /:id, which would match it too
   router.get('/:id', controller.get);
   return router;
 }

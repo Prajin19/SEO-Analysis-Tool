@@ -3,8 +3,11 @@ import {
   SCAN_LIST_LIMITS,
   ScanListResponseSchema,
   ScanSchema,
+  ScanTrendsQuerySchema,
+  ScanTrendsResponseSchema,
   type Scan,
   type ScanSummary,
+  type ScanTrendPoint,
 } from '@seo/shared';
 import type { RequestHandler } from 'express';
 import { z } from 'zod';
@@ -15,7 +18,7 @@ import {
   type ScanDocument,
   type ScanSummaryDocument,
 } from '../models/scanRepository.js';
-import type { ScanService } from '../services/scanService.js';
+import type { ScanService, ScanTrend } from '../services/scanService.js';
 import { parseRequest, sendJson } from './respond.js';
 
 /**
@@ -41,6 +44,7 @@ const ListScansQuerySchema = z.object({
 export interface ScansController {
   create: RequestHandler;
   list: RequestHandler;
+  trends: RequestHandler;
   get: RequestHandler;
 }
 
@@ -78,6 +82,16 @@ export function createScansController(service: ScanService): ScansController {
       });
     },
 
+    /** GET /api/scans/trends?from= : completed scans as plottable numbers, newest first. */
+    async trends(req, res) {
+      const { from } = parseRequest(ScanTrendsQuerySchema, req.query);
+      const { items, truncated } = await service.scanTrends(
+        authenticatedOwner(res),
+        from === undefined ? undefined : new Date(from),
+      );
+      sendJson(res, 200, ScanTrendsResponseSchema, { items: items.map(toTrendPoint), truncated });
+    },
+
     /** GET /api/scans/:id : a malformed id is treated like an unknown one (404). */
     async get(req, res) {
       const id = parseObjectId(String(req.params.id));
@@ -100,6 +114,21 @@ function toScanSummary(doc: ScanSummaryDocument): ScanSummary {
     createdAt: doc.createdAt.toISOString(),
     startedAt: doc.startedAt.toISOString(),
     completedAt: doc.completedAt?.toISOString() ?? null,
+  };
+}
+
+function toTrendPoint({ scan, score, sections }: ScanTrend): ScanTrendPoint {
+  const { ttfbMs, totalMs, htmlBytes } = scan.result.fetchPerf;
+  return {
+    id: scan._id.toHexString(),
+    url: scan.url,
+    hostname: scan.hostname,
+    completedAt: scan.completedAt.toISOString(),
+    score,
+    sections,
+    ttfbMs,
+    totalMs,
+    htmlBytes,
   };
 }
 

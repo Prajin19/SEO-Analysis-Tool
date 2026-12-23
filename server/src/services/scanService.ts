@@ -1,9 +1,17 @@
-import type { ScanError, ScanResult } from '@seo/shared';
+import {
+  SCAN_TRENDS_MAX,
+  scoreScan,
+  type CheckStatus,
+  type ScanCheckSection,
+  type ScanError,
+  type ScanResult,
+} from '@seo/shared';
 import type { ObjectId } from 'mongodb';
 import { AppError, findAppError } from '../lib/errors.js';
 import { createInFlightTracker, type InFlightTracker } from '../lib/inFlight.js';
 import { logErrorRedacted } from '../lib/redact.js';
 import type {
+  CompletedScan,
   ListOptions,
   Owner,
   ScanDocument,
@@ -52,11 +60,20 @@ export interface ScanServiceDeps {
   enqueueReport?: EnqueueReport | null;
 }
 
+/** One scan's plotted numbers (see ScanTrendPointSchema). */
+export interface ScanTrend {
+  scan: CompletedScan;
+  score: number;
+  sections: Record<ScanCheckSection, CheckStatus>;
+}
+
 export interface ScanService {
   createScan(owner: Owner, url: string): Promise<ScanDocument>;
   /** @throws AppError NOT_FOUND if the scan doesn't exist or belongs to someone else. */
   getScan(owner: Owner, id: ObjectId): Promise<ScanDocument>;
   listScans(owner: Owner, options: ListOptions): Promise<ScanPage>;
+  /** The owner's completed scans since `from`, scored, newest first (at most SCAN_TRENDS_MAX). */
+  scanTrends(owner: Owner, from?: Date): Promise<{ items: ScanTrend[]; truncated: boolean }>;
 }
 
 /** Message stored for scanner errors that aren't classified AppErrors (i.e. bugs). */
@@ -133,6 +150,28 @@ export function createScanService({
     },
 
     listScans: (owner, options) => repo.list(owner, options),
+
+    async scanTrends(owner, from) {
+      // One extra scan is fetched to learn whether any were left out.
+      const scans = await repo.listCompleted(owner, { limit: SCAN_TRENDS_MAX + 1, from });
+      return {
+        items: scans.slice(0, SCAN_TRENDS_MAX).map(toTrend),
+        truncated: scans.length > SCAN_TRENDS_MAX,
+      };
+    },
+  };
+}
+
+/** Scored on request, not stored: a changed scoring rule then applies to old scans too. */
+function toTrend(scan: CompletedScan): ScanTrend {
+  const { total, sections } = scoreScan(scan.result);
+  return {
+    scan,
+    score: total,
+    sections: Object.fromEntries(sections.map((s) => [s.section, s.status])) as Record<
+      ScanCheckSection,
+      CheckStatus
+    >,
   };
 }
 

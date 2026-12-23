@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { SCAN_CHECK_SECTIONS } from './checks.js';
 import { isIsoCountryCode } from './countries.js';
 import { ScanResultSchema } from './scan.js';
 import { ReportSchema } from './report.js';
@@ -104,6 +105,41 @@ export const ScanListResponseSchema = z.object({
   nextCursor: IdSchema.nullable(),
 });
 export type ScanListResponse = z.infer<typeof ScanListResponseSchema>;
+
+/** Most scans one trends response covers (the newest ones). */
+export const SCAN_TRENDS_MAX = 200;
+
+/** Query of `GET /api/scans/trends`. `from` is inclusive and applies to `completedAt`. */
+export const ScanTrendsQuerySchema = z.object({
+  from: z.iso
+    .datetime({ offset: true, error: 'from must be an ISO 8601 date-time with a timezone' })
+    .optional(),
+});
+
+/**
+ * One completed scan, reduced to the numbers the dashboard plots. The score and section statuses
+ * come from the same shared functions as the scan page, so the two can't disagree.
+ */
+export const ScanTrendPointSchema = z.object({
+  id: IdSchema,
+  url: z.string(),
+  hostname: z.string(),
+  completedAt: IsoDateSchema,
+  score: z.number().int().min(0).max(100),
+  sections: z.record(z.enum(SCAN_CHECK_SECTIONS), z.enum(['pass', 'warn', 'fail'])),
+  ttfbMs: z.number().int().nonnegative(),
+  totalMs: z.number().int().nonnegative(),
+  htmlBytes: z.number().int().nonnegative(),
+});
+export type ScanTrendPoint = z.infer<typeof ScanTrendPointSchema>;
+
+/** Response of `GET /api/scans/trends`: newest first. */
+export const ScanTrendsResponseSchema = z.object({
+  items: z.array(ScanTrendPointSchema).max(SCAN_TRENDS_MAX),
+  /** True when the period has more scans than SCAN_TRENDS_MAX, so the oldest are left out. */
+  truncated: z.boolean(),
+});
+export type ScanTrendsResponse = z.infer<typeof ScanTrendsResponseSchema>;
 
 /** Every API error uses this shape. */
 export const ApiErrorSchema = z.object({

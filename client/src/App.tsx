@@ -12,8 +12,8 @@ import { RegisterPage } from './pages/RegisterPage';
 import { ScanDetailPage } from './pages/ScanDetailPage';
 import { ScanHistoryPage } from './pages/ScanHistoryPage';
 
-// The ranking chart (Recharts) is most of the bundle and only this page uses it, so it is
-// loaded on demand instead of with the first page.
+// The chart library (Recharts) is most of the bundle, so pages load their charts on demand
+// instead of making the first page wait for it.
 const KeywordDetailPage = lazy(() =>
   import('./pages/KeywordDetailPage').then((m) => ({ default: m.KeywordDetailPage })),
 );

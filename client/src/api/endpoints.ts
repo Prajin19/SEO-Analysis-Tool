@@ -5,6 +5,7 @@ import {
   RankingListResponseSchema,
   ScanListResponseSchema,
   ScanSchema,
+  ScanTrendsResponseSchema,
   type CreateKeywordRequest,
   type Keyword,
   type LoginRequest,
@@ -12,6 +13,7 @@ import {
   type RegisterRequest,
   type Scan,
   type ScanListResponse,
+  type ScanTrendsResponse,
   type User,
 } from '@seo/shared';
 import { ApiError, request } from './client';
@@ -86,6 +88,10 @@ export const scansApi = {
       },
       schema: ScanListResponseSchema,
     }),
+
+  /** Completed scans as plottable numbers, newest first. `from`: ISO 8601 with a timezone. */
+  trends: (from?: string): Promise<ScanTrendsResponse> =>
+    request('/scans/trends', { query: { from }, schema: ScanTrendsResponseSchema }),
 
   get: (id: string): Promise<Scan> =>
     request(`/scans/${encodeURIComponent(id)}`, { schema: ScanSchema }),
