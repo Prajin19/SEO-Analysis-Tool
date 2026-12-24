@@ -74,6 +74,9 @@ export const RANKING_INDEXES: (IndexDescription & { name: string })[] = [
   { name: 'keywordId_1_checkedAt_-1', key: { keywordId: 1, checkedAt: -1 } },
 ];
 
+/** Name of the collection with each keyword's latest comparison (`_id` is the keyword's id). */
+export const COMPARISONS_COLLECTION = 'comparisons';
+
 export interface MongoConnection {
   client: MongoClient;
   db: Db;

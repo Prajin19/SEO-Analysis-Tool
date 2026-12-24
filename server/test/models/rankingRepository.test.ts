@@ -35,6 +35,7 @@ function snapshot(
     checkedAt: new Date(slotStart.getTime() + 10 * 60 * 1000),
     position: 3,
     url: 'https://example.com/shoes',
+    pagesAbove: [{ position: 1, url: 'https://competitor.com/' }],
     ...overrides,
   };
 }
@@ -119,6 +120,14 @@ describe('rankingRepository (in-memory MongoDB)', () => {
   });
 
   describe('listForKeyword', () => {
+    it('leaves out the pages above, which history doesn’t show', async () => {
+      const keywordId = new ObjectId();
+      await repo.insertSnapshot(snapshot(keywordId, alice.userId));
+      const [row] = await repo.listForKeyword(alice, keywordId);
+      expect(row).toMatchObject({ position: 3 });
+      expect(row).not.toHaveProperty('pagesAbove');
+    });
+
     it("returns the owner's snapshots for the keyword, newest first", async () => {
       const keywordId = new ObjectId();
       for (const slotsAgo of [2, 0, 1])

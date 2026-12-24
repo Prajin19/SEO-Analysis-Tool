@@ -18,6 +18,7 @@ import { isClientGone, sendError } from '../controllers/respond.js';
  * | unknown scan, keyword or route            | 404    | NOT_FOUND                    |
  * | email already registered                  | 409    | EMAIL_TAKEN                  |
  * | keyword already tracked                   | 409    | KEYWORD_EXISTS               |
+ * | nothing to compare a keyword with          | 409    | COMPARISON_NOT_POSSIBLE      |
  * | body that isn't JSON                      | 415    | UNSUPPORTED_MEDIA_TYPE       |
  * | keyword limit (3 per user) reached        | 422    | KEYWORD_LIMIT                |
  * | too many requests                         | 429    | RATE_LIMITED (+ Retry-After) |
@@ -37,6 +38,7 @@ const PUBLIC_APP_ERRORS: Record<string, number> = {
   NOT_FOUND: 404,
   EMAIL_TAKEN: 409,
   KEYWORD_EXISTS: 409,
+  COMPARISON_NOT_POSSIBLE: 409,
   UNSUPPORTED_MEDIA_TYPE: 415,
   KEYWORD_LIMIT: 422,
   RATE_LIMITED: 429,

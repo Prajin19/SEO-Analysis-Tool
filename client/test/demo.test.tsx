@@ -1,8 +1,8 @@
-import { VERDICT_RULES } from '@seo/shared';
+import { containsKeyword, VERDICT_RULES } from '@seo/shared';
 import { screen, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { DEMO_NOW, demoKeywords } from '../src/features/demo/demoData';
+import { DEMO_NOW, demoComparison, demoKeywords } from '../src/features/demo/demoData';
 import { API, apiError, server } from './msw';
 import { loggedIn, loggedOut, renderApp } from './render';
 
@@ -40,6 +40,26 @@ describe('sample data', () => {
   });
 });
 
+describe('sample comparison', () => {
+  const { comparison, term } = demoComparison;
+  const { snapshots, changes } = demoKeywords.find((keyword) => keyword.term === term)!;
+
+  it('fits the rest of the story: made before the heading was fixed, at that day’s position', () => {
+    const fix = changes.find(({ changes: edits }) => edits[0]!.field === 'mainHeading')!;
+    expect(comparison.comparedAt < fix.seenAt).toBe(true);
+    expect(comparison.yours.texts?.heading).toBe(fix.changes[0]!.from);
+    const check = snapshots.find(({ checkedAt }) => checkedAt === comparison.rankedAt);
+    expect(comparison.yours.position).toBe(check?.position);
+    expect(comparison.gaps.map(({ feature }) => feature)).toEqual(['keywordInHeading']);
+  });
+
+  it('states facts the app’s own rules would find in the sample texts', () => {
+    const { facts, texts } = comparison.yours;
+    expect(facts?.keywordInTitle).toBe(containsKeyword(texts!.title, term));
+    expect(facts?.keywordInHeading).toBe(containsKeyword(texts!.heading, term));
+  });
+});
+
 describe('Demo page', () => {
   it('shows the feature without an account, marked as sample data', async () => {
     loggedOut();
@@ -63,6 +83,15 @@ describe('Demo page', () => {
     // Waiting time is counted from the demo's day, not from today.
     expect(screen.getByText(/First answer in about 5 days/)).toBeInTheDocument();
     expect(screen.getByRole('list', { name: 'Changes to the watched page' })).toBeInTheDocument();
+  });
+
+  it('also shows why other pages rank higher, without a button that does nothing', async () => {
+    loggedOut();
+    renderApp('/demo');
+    const section = within(await screen.findByRole('region', { name: 'Why are they above me?' }));
+    expect(section.getByRole('listitem')).toHaveTextContent(/Yours says “Welcome”/);
+    expect(section.getByText(/Couldn’t read this page/)).toBeInTheDocument();
+    expect(section.queryByRole('button')).not.toBeInTheDocument();
   });
 
   it('never links into pages that need an account, except to sign up or log in', async () => {

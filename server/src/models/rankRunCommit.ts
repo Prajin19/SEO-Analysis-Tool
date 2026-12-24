@@ -1,7 +1,7 @@
 import type { MongoClient, ObjectId } from 'mongodb';
 import { AppError } from '../lib/errors.js';
 import type { KeywordRepository, Lease } from './keywordRepository.js';
-import type { RankingRepository } from './rankingRepository.js';
+import type { RankedPage, RankingRepository } from './rankingRepository.js';
 
 /**
  * Commits a finished rank run: stores its snapshot **and** completes the keyword's run (the
@@ -45,6 +45,7 @@ export interface CommitRunInput {
   checkedAt: Date;
   position: number | null;
   url: string | null;
+  pagesAbove: RankedPage[];
 }
 
 export interface RankRunCommitter {
@@ -70,7 +71,10 @@ export function createRankRunCommitter({
   now?: () => Date;
 }): RankRunCommitter {
   return {
-    async commitRun(lease, { userId, slotStart, intervalHours, checkedAt, position, url }) {
+    async commitRun(
+      lease,
+      { userId, slotStart, intervalHours, checkedAt, position, url, pagesAbove },
+    ) {
       try {
         await client.withSession((session) =>
           session.withTransaction(
@@ -93,6 +97,7 @@ export function createRankRunCommitter({
                   checkedAt,
                   position,
                   url,
+                  pagesAbove,
                 },
                 { session },
               );

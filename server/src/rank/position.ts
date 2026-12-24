@@ -1,3 +1,4 @@
+import { METRIC_LIMITS } from '@seo/shared';
 import { siteHost } from '../scanner/context.js';
 import type { OrganicResult } from './serperClient.js';
 
@@ -46,4 +47,22 @@ export function findPosition(
     }
   }
   return null;
+}
+
+/**
+ * The results ranking above the match, or all of them when the domain wasn't found. Only addresses
+ * a page can be fetched from are kept; the others keep their positions, so numbers may be missing.
+ */
+export function pagesAbove(
+  organic: readonly OrganicResult[],
+  match: RankMatch | null,
+): RankMatch[] {
+  return organic
+    .filter(({ position, link }) => (!match || position < match.position) && isWebAddress(link))
+    .map(({ position, link }) => ({ position, url: link }));
+}
+
+function isWebAddress(link: string): boolean {
+  if (link.length > METRIC_LIMITS.maxUrlLength || !URL.canParse(link)) return false;
+  return ['http:', 'https:'].includes(new URL(link).protocol);
 }

@@ -233,6 +233,8 @@ connection strings and the Serper key are never logged.
 | PUT    | `/api/keywords/:id/page` with `{"url": "https://…"}`      | required | `200` with the keyword; `"url": null` stops watching; `400`, or `404`             |
 | GET    | `/api/keywords/:id/rankings?from=<iso>&to=<iso>`          | required | `200 {"items": [...]}`, newest first, or `404`                                    |
 | GET    | `/api/keywords/:id/changes`                               | required | `200` with the watched page's changes and verdicts, or `404`                      |
+| GET    | `/api/keywords/:id/comparison`                            | required | `200` with the latest comparison and any `obstacle` to a new one, or `404`        |
+| POST   | `/api/keywords/:id/comparison` (no body)                  | required | `200` with a new comparison; `409 COMPARISON_NOT_POSSIBLE`; `404`                 |
 
 `user` is `{ "id", "email", "createdAt" }`. Passwords and their hashes are never returned.
 
@@ -333,9 +335,13 @@ domain would instead need CORS with credentials and `SameSite=None; Secure` cook
 - **Changes** lists every edit to a watched page, newest first: what changed, the verdict and, when
   there is one to show, a chart of the days compared. The keyword's own chart marks the same edits
   with letters (Google updates have numbers).
-- **`/demo`** shows that feature to anyone, logged in or not, with sample data from
+- **Why are they above me?** on a keyword's page shows the latest comparison with the pages above, and
+  a button for a new one. See [Comparing with the pages above](#comparing-with-the-pages-above) and
+  decision 032.
+- **`/demo`** shows both features to anyone, logged in or not, with sample data from
   `client/src/features/demo/demoData.ts`. It calls no API for its content, and its "today" is fixed at
-  5 November 2026. The verdicts come from the same shared code as the API's. See decision 031.
+  5 November 2026. The verdicts and the list of differences come from the same shared code as the API's. See decisions 031
+  and 032.
 - Summary tiles head the dashboard (latest scan score, keywords tracked, how many are in the top
   10, average position) and the ranking history (latest, best and average position, and the
   change over the dates shown). Averages cover top-10 checks only. See decision 023.
@@ -414,6 +420,7 @@ must come from an origin in `APP_ORIGINS`:
 | Creating scans     | 10 per hour per logged-in user                                     |
 | Creating keywords  | 10 per hour per logged-in user (a separate counter from scans)     |
 | Choosing a page    | 10 per hour per logged-in user (a separate counter again)          |
+| Comparing pages    | 5 per hour per logged-in user (a separate counter again)           |
 
 Reading scans and keywords, deleting keywords, `/me`, logout and health aren't limited. The
 counts are kept in the server's memory: they reset on restart and aren't shared if more than
@@ -505,7 +512,8 @@ report falls back to the rules.
    from that cache; without one it is skipped, with no Serper call.
 4. **Saving.** The snapshot and the keyword's "last checked" fields are saved together in one
    MongoDB transaction, and only by the attempt that currently holds a live lease, so a stale
-   or superseded attempt can never store a result. There is at most one snapshot per keyword
+   or superseded attempt can never store a result. The snapshot also keeps the addresses of the
+   results above the domain (all of them when it wasn't found); the history API leaves them out. There is at most one snapshot per keyword
    per slot. The keyword's next check is the next slot boundary.
 
 **Retries.** Each job gets 3 attempts in total, 30 s and then 60 s apart. Temporary problems are
@@ -606,6 +614,31 @@ change first. Each item has `since` and `seenAt` (the edit was made between thes
   days, leaving out any that watch the same page. It never affects the verdict.
 - **Not known:** edits made before `firstScanAt`, and why a position moved. A verdict says what
   happened after a change, not that the change caused it.
+
+## Comparing with the pages above
+
+`POST /api/keywords/:id/comparison` reads the user's page and up to three pages ranking above it, and
+lists what most of those have that the user's page lacks. It answers `{ "obstacle", "comparison" }`;
+`GET` returns the latest one without visiting any site.
+
+- **Which pages:** the results of the latest rank check, saved with each ranking. The best page of
+  each site is used, so a site that ranks twice counts once. No Serper request is made.
+- **The user's page** is the one that ranks, or the watched page when the site isn't in the top 10.
+- **`obstacle`** says why a comparison can't be made: `not-checked` (no check since the app began to
+  save the pages above), `at-the-top`, `nothing-found` or `no-page` (not in the top 10 and no watched
+  page). `POST` then answers `409`.
+- **What is read:** one request per page, plus the site's `robots.txt`. No links are tested, and only
+  facts are stored, never the text (except the title and main heading of the user's own page, to
+  quote them): whether the keyword is in the title, main heading, description and
+  text, the types of structured data, and the number of words.
+- **`robots.txt`** is followed for other people's pages (RFC 9309, as `SEOAnalyzerBot`). A site whose
+  file can't be fetched because of a server error or a timeout is left alone.
+- **`unreadable`** gives the reason for a page without facts: `not-allowed`, `refused`, `not-a-page`,
+  `no-text` (fewer than 20 words, usually a page built with JavaScript) or `unreachable`.
+- **`gaps`** needs at least two pages, and more than half of those read, to have something. The number
+  of words is never one. Gaps are differences, not reasons for a position.
+- **Limit:** 5 comparisons per hour and user. Only the latest one per keyword is kept
+  (`comparisons` collection).
 
 ## Scanning a page from the command line
 

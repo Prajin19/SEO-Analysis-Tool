@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { findPosition, hostMatchesDomain, normalizeDomain } from '../../src/rank/position.js';
+import {
+  findPosition,
+  hostMatchesDomain,
+  normalizeDomain,
+  pagesAbove,
+} from '../../src/rank/position.js';
 import type { OrganicResult } from '../../src/rank/serperClient.js';
 
 const results = (...links: string[]): OrganicResult[] =>
@@ -69,5 +74,36 @@ describe('findPosition', () => {
   it("uses the result's own position", () => {
     const organic: OrganicResult[] = [{ position: 7, link: 'https://example.com/', title: 'x' }];
     expect(findPosition(organic, 'www.example.com')?.position).toBe(7);
+  });
+});
+
+describe('pagesAbove', () => {
+  const organic = results(
+    'https://a.com/1',
+    'http://b.com/2',
+    'https://example.com/',
+    'https://c.com',
+  );
+
+  it('lists the results before the ranking one, with their positions', () => {
+    expect(pagesAbove(organic, findPosition(organic, 'example.com'))).toEqual([
+      { position: 1, url: 'https://a.com/1' },
+      { position: 2, url: 'http://b.com/2' },
+    ]);
+  });
+
+  it('lists every result when the domain isn’t among them, and none at position 1', () => {
+    expect(pagesAbove(organic, null).map(({ position }) => position)).toEqual([1, 2, 3, 4]);
+    expect(pagesAbove(organic, findPosition(organic, 'a.com'))).toEqual([]);
+  });
+
+  it('leaves out addresses that can’t be visited, keeping the other positions', () => {
+    const odd = results(
+      'not a url',
+      'ftp://a.com/',
+      `https://a.com/${'x'.repeat(2048)}`,
+      'https://b.com/',
+    );
+    expect(pagesAbove(odd, null)).toEqual([{ position: 4, url: 'https://b.com/' }]);
   });
 });

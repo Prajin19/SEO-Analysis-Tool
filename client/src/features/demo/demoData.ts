@@ -1,9 +1,12 @@
 import {
   ALGORITHM_UPDATES,
+  findGaps,
   judgeHistory,
   type ChangeEvent,
+  type Comparison,
   type JudgedChange,
   type PageChange,
+  type PageFacts,
   type RankingSnapshot,
 } from '@seo/shared';
 
@@ -138,3 +141,63 @@ export const demoKeywords: DemoKeyword[] = samples.map((sample) => ({
     updatesCheckedOn: DEMO_DAY,
   }),
 }));
+
+/** The day before the main heading of the first page was changed: this is what led to it. */
+const COMPARED_DAY = '2026-10-31';
+
+const yourFacts: PageFacts = {
+  keywordInTitle: true,
+  keywordInHeading: false,
+  keywordInDescription: true,
+  keywordInText: true,
+  structuredData: ['Product'],
+  words: 640,
+};
+const firstFacts: PageFacts = {
+  ...yourFacts,
+  keywordInHeading: true,
+  structuredData: ['Article', 'FAQPage'],
+  words: 2150,
+};
+const thirdFacts: PageFacts = { ...yourFacts, keywordInHeading: true, words: 480 };
+
+/** "Why are they above me?" for the first keyword. The gaps come from the API's own rules. */
+export const demoComparison: { term: string; comparison: Comparison } = (() => {
+  const { term, pageUrl, snapshots } = demoKeywords[0]!;
+  const { checkedAt, position } = snapshots.find((s) => s.checkedAt.startsWith(COMPARED_DAY))!;
+  return {
+    term,
+    comparison: {
+      comparedAt: `${COMPARED_DAY}T12:00:00.000Z`,
+      rankedAt: checkedAt,
+      yours: {
+        position,
+        url: pageUrl,
+        facts: yourFacts,
+        unreadable: null,
+        texts: { title: 'Running shoes for beginners', heading: 'Welcome' },
+      },
+      others: [
+        {
+          position: 1,
+          url: 'https://magazine.example/best-running-shoes',
+          facts: firstFacts,
+          unreadable: null,
+        },
+        {
+          position: 2,
+          url: 'https://bigstore.example/running',
+          facts: null,
+          unreadable: 'not-allowed',
+        },
+        {
+          position: 3,
+          url: 'https://runners.example/shoes',
+          facts: thirdFacts,
+          unreadable: null,
+        },
+      ],
+      gaps: findGaps(yourFacts, [firstFacts, thirdFacts]),
+    },
+  };
+})();

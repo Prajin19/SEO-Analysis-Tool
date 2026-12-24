@@ -72,6 +72,7 @@ describe('rate limits (production values: 10 per 15 min per IP, 10 scans per hou
       authWindowMs: 15 * 60 * 1000,
       scanCreations: 10,
       scanWindowMs: 60 * 60 * 1000,
+      comparisons: 5,
     });
   });
 

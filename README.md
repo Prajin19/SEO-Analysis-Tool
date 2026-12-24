@@ -22,13 +22,13 @@
   <b><a href="https://prajin19-seo-analyzer.vercel.app/demo">See the demo</a></b> (sample data, no account needed)
 </p>
 
-<sub>1,377 tests, 31 documented design decisions and 1 command to run it</sub>
+<sub>1,480 tests, 32 documented design decisions and 1 command to run it</sub>
 
 > **Featured snippet**
 >
 > **SEO Analyzer** is a full-stack web app that scans a web page, scores its on-page SEO from 0 to
-> 100, tells you what to fix first, tracks where your site ranks on Google, and tells you whether the
-> ranking moved after you changed the page.
+> 100, tells you what to fix first, tracks where your site ranks on Google, shows what the
+> pages above yours have that it doesn't, and tells you whether the ranking moved after you changed it.
 > Every number is computed in code. AI is only allowed to explain the numbers, and its answer is
 > checked before anyone sees it.
 
@@ -61,6 +61,20 @@ could explain the move, the verdict is "can't tell", with the reason.**
 
 [Try it without an account](https://prajin19-seo-analyzer.vercel.app/demo). The shop is made up; the
 Google updates are real, and the verdicts come from the same code the app uses.
+
+<sub>seo-analyzer › keywords › why-above</sub>
+
+### Why are they above me?
+
+Press a button, and the app reads your page and the best pages of up to three sites above it. It lists
+what most of them have and yours doesn't: the keyword in the main heading, say, or structured data.
+**These are differences, not proven reasons**, and the page says so: links from other sites and
+reputation matter too, and it can't measure them.
+
+![Comparison from the demo: two of the two pages that could be read have the keyword in their main heading, while yours says “Welcome”. A table shows all four pages side by side, one of them not read because its site asks automated visitors to stay away.](docs/assets/comparison.png)
+
+It is a polite visitor. It follows each site's `robots.txt`, requests each page once, and keeps only
+facts about other people's pages, never their text.
 
 <sub>seo-analyzer › scans › overview</sub>
 
@@ -196,6 +210,7 @@ erDiagram
     USERS ||--o{ SCANS : runs
     USERS ||--o{ KEYWORDS : tracks
     KEYWORDS ||--o{ RANKINGS : "one per slot"
+    KEYWORDS ||--o| COMPARISONS : "latest only"
     USERS {
         string email UK
         string passwordHash
@@ -218,7 +233,13 @@ erDiagram
     RANKINGS {
         string runId UK "keyword + slot"
         int position "null = not in top 10"
+        array pagesAbove "address and position"
         date checkedAt
+    }
+    COMPARISONS {
+        object yours "facts, title, main heading"
+        array others "facts only, or why not read"
+        date comparedAt
     }
 ```
 
@@ -249,9 +270,9 @@ docs/     Reference, local setup guide and decision log
 | **2** | **Safe to point at any URL**                | Fetching addresses chosen by strangers invites [SSRF attacks](https://owasp.org/www-community/attacks/Server_Side_Request_Forgery). The IP is checked at the moment of connecting, which defeats DNS rebinding, and again on every redirect. A lint rule stops scanner code from bypassing it. |
 | **3** | **One result per slot, even after a crash** | Fixed job ids, leases with fencing tokens, and a single transaction mean retries and restarts can't store a duplicate.                                                                                                                                                                         |
 | **4** | **A bill that can't run away**              | Paid calls go through a cache, a lock that lets one caller through, and an atomic daily cap.                                                                                                                                                                                                   |
-| **5** | **It admits what it doesn't know**          | Unverified links aren't called broken, missing rankings aren't drawn as numbers, and server timing isn't passed off as Core Web Vitals.                                                                                                                                                        |
+| **5** | **It admits what it doesn't know**          | Unverified links aren't called broken, missing rankings aren't drawn as numbers, a difference from a higher page isn't called the reason, and server timing isn't passed off as Core Web Vitals.                                                                                               |
 | **6** | **It checks its own advice**                | After a fix, it compares rankings before and after, and rules out Google updates, other edits and normal movement before it says anything.                                                                                                                                                     |
-| **7** | **Every decision is written down**          | [31 decision records](docs/decisions.md) give the reason for each choice and the alternatives that were turned down.                                                                                                                                                                           |
+| **7** | **Every decision is written down**          | [32 decision records](docs/decisions.md) give the reason for each choice and the alternatives that were turned down.                                                                                                                                                                           |
 
 <details>
 <summary><b>Security at a glance</b></summary>
@@ -260,7 +281,7 @@ docs/     Reference, local setup guide and decision log
 - Passwords hashed with bcrypt (cost 12). A failed login takes the same time whether or not the email exists.
 - The session lives in an `HttpOnly`, `SameSite=Lax` cookie, never in `localStorage`.
 - Every state-changing request must come from an allowed origin (CSRF protection).
-- Logins, scans and new keywords are rate limited.
+- Logins, scans, new keywords and comparisons are rate limited.
 - All input is validated at the edge, and every error has the same shape.
 - The server won't start with a weak or placeholder secret, and never logs one.
 - Text from scanned pages is treated as untrusted when it is sent to the AI.
@@ -337,9 +358,11 @@ npm run scan -w server -- https://example.com
    check runs straight away, then every 6 hours. You can track up to 3.
 8. **Follow the trend.** Click a keyword for its chart. Pick a period, hover to see single checks, switch
    Google updates on or off, or choose **Download CSV**.
-9. **Check whether a fix worked.** On a keyword's page, set its **Watched page**. After your next edit,
-   open **Changes**. A first verdict needs at least 7 days of checks before the edit, 3 days to settle
-   and 7 days after.
+9. **See what the pages above you have.** On a keyword's page, choose **Compare the pages** under
+   **Why are they above me?** It uses the latest rank check, up to 5 times an hour.
+10. **Check whether a fix worked.** On a keyword's page, set its **Watched page**. After your next edit,
+    open **Changes**. A first verdict needs at least 7 days of checks before the edit, 3 days to settle
+    and 7 days after.
 
 ---
 
@@ -349,8 +372,8 @@ npm run scan -w server -- https://example.com
 
 |            |                                                                                                                     |
 | ---------- | ------------------------------------------------------------------------------------------------------------------- |
-| **1,377**  | automated tests (1,205 server, 172 client), all run on every push against a real Redis                              |
-| **15,100** | lines of test code for 16,500 lines of application code                                                             |
+| **1,480**  | automated tests (1,287 server, 193 client), all run on every push against a real Redis                              |
+| **16,000** | lines of test code for 17,300 lines of application code                                                             |
 | **0**      | real external services called by the tests                                                                          |
 | **2**      | CI jobs: one for lint, formatting, types and tests, and one that builds the Docker stack and tests it through nginx |
 
@@ -391,6 +414,16 @@ Days touched by a Google update or another edit are left out, and if too few rem
 </details>
 
 <details>
+<summary><b>Does it know why another page ranks higher?</b></summary>
+<br />
+
+No, and nobody outside Google does. It shows what most of the pages above have in common that yours
+lacks, and only if at least two of them have it. That gives you something to try, and the Changes page
+then shows whether it moved the ranking. [Decision 032](docs/decisions.md)
+
+</details>
+
+<details>
 <summary><b>Isn't a unique index enough to prevent duplicate rankings?</b></summary>
 <br />
 
@@ -425,6 +458,7 @@ transactions on a replica set, and a single member is enough.
 
 - Pages are read as HTML, without running JavaScript, so content rendered in the browser isn't seen.
 - A verdict on a fix compares before and after. It isn't a controlled experiment, and edits to the body text aren't noticed.
+- A comparison looks for the keyword in the same words and doesn't know about links from other sites. So far it has only been tested with made-up pages, not on real sites.
 - Rankings cover the top 10 organic results, and speed is measured from the server, not by real visitors.
 - The automated tests use a stand-in for Gemini. One live check, on a single public page with `gemini-3.5-flash-lite`, passed both gates and matched the scan's findings. Answer quality across many pages hasn't been evaluated.
 - Outside Vercel, rate limits live in memory, so it is meant to run as one server process. On Vercel they are shared through Redis.

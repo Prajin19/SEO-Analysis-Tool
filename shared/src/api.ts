@@ -1,6 +1,12 @@
 import { z } from 'zod';
 import { PAGE_CHANGE_FIELDS } from './changes.js';
 import { SCAN_CHECK_SECTIONS } from './checks.js';
+import {
+  ComparedPageSchema,
+  COMPARISON_OBSTACLES,
+  OwnPageSchema,
+  PageGapSchema,
+} from './comparison.js';
 import { isIsoCountryCode } from './countries.js';
 import { ScanResultSchema } from './scan.js';
 import { ReportSchema } from './report.js';
@@ -408,3 +414,23 @@ export const ChangeListResponseSchema = z.object({
   items: z.array(JudgedChangeSchema),
 });
 export type ChangeListResponse = z.infer<typeof ChangeListResponseSchema>;
+
+/** Response of `GET` and `POST /api/keywords/:id/comparison`. */
+export const ComparisonResponseSchema = z.object({
+  /** Why a new comparison can't be made now; null when it can. */
+  obstacle: z.enum(COMPARISON_OBSTACLES).nullable(),
+  /** The latest comparison, which may be older than an obstacle. */
+  comparison: z
+    .object({
+      comparedAt: IsoDateSchema,
+      /** When the positions were checked. */
+      rankedAt: IsoDateSchema,
+      yours: OwnPageSchema,
+      /** Best position first. */
+      others: z.array(ComparedPageSchema),
+      gaps: z.array(PageGapSchema),
+    })
+    .nullable(),
+});
+export type ComparisonResponse = z.infer<typeof ComparisonResponseSchema>;
+export type Comparison = NonNullable<ComparisonResponse['comparison']>;

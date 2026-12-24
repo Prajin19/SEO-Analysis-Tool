@@ -5,6 +5,8 @@ import type {
   ScanResult,
   ScanSummary,
   ScanTrendPoint,
+  Comparison,
+  PageFacts,
 } from '@seo/shared';
 
 export const USER = {
@@ -145,6 +147,45 @@ export function judgedChange(overrides: Partial<JudgedChange> = {}): JudgedChang
       },
     },
     otherKeywords: [],
+    ...overrides,
+  };
+}
+
+export function pageFacts(overrides: Partial<PageFacts> = {}): PageFacts {
+  return {
+    keywordInTitle: true,
+    keywordInHeading: true,
+    keywordInDescription: true,
+    keywordInText: true,
+    structuredData: ['Product'],
+    words: 900,
+    ...overrides,
+  };
+}
+
+/** Your page at 5 lacks the keyword in its heading; the page at 2 couldn't be read. */
+export function comparison(overrides: Partial<Comparison> = {}): Comparison {
+  return {
+    comparedAt: '2026-12-24T10:00:00.000Z',
+    rankedAt: '2026-12-23T10:00:00.000Z',
+    yours: {
+      position: 5,
+      url: 'https://example.com/shoes',
+      facts: pageFacts({ keywordInHeading: false, words: 640 }),
+      unreadable: null,
+      texts: { title: 'Best running shoes', heading: 'Welcome' },
+    },
+    others: [
+      { position: 1, url: 'https://first.com/guide', facts: pageFacts(), unreadable: null },
+      { position: 2, url: 'https://second.com/', facts: null, unreadable: 'not-allowed' },
+      {
+        position: 3,
+        url: 'https://third.com/',
+        facts: pageFacts({ words: 1850 }),
+        unreadable: null,
+      },
+    ],
+    gaps: [{ feature: 'keywordInHeading', have: 2, read: 2 }],
     ...overrides,
   };
 }

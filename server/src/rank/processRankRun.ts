@@ -4,7 +4,7 @@ import { AppError } from '../lib/errors.js';
 import { logErrorRedacted } from '../lib/redact.js';
 import type { KeywordRepository, Lease } from '../models/keywordRepository.js';
 import type { RankRunCommitter } from '../models/rankRunCommit.js';
-import { findPosition } from './position.js';
+import { findPosition, pagesAbove } from './position.js';
 import { SerperError, type SerperClient, type SerpResult } from './serperClient.js';
 import { SerpStoreError, type SerpStore } from './serpStore.js';
 import { isSlotOver, parseSlot, rankRunIds } from './slots.js';
@@ -20,7 +20,7 @@ import { isSlotOver, parseSlot, rankRunIds } from './slots.js';
  *    slot is already over (a late retry), skip with **no Serper call** (the stale-slot
  *    guard). Otherwise renew the lease, then fetch through the single-flight lock and the
  *    daily credit cap, which caches the response.
- * 4. **Position:** the first organic result on the target domain, or null.
+ * 4. **Position:** the first organic result on the target domain, or null, and the pages above it.
  * 5. **Commit:** renew the lease, then store the snapshot and complete the run in one
  *    transaction that only the current, live lease holder can commit (rankRunCommit.ts).
  *    A superseded attempt therefore stores nothing, however fast it is.
@@ -199,6 +199,7 @@ export async function processRankRun(data: unknown, deps: RankRunDeps): Promise<
       checkedAt: now(),
       position: match?.position ?? null,
       url: match?.url ?? null,
+      pagesAbove: pagesAbove(result.organic, match),
     });
     if (outcome === 'lease_lost') return skipped('lease_lost');
     if (outcome === 'already_stored') {

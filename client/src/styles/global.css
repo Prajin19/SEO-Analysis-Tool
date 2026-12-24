@@ -1034,6 +1034,21 @@ th[scope='row'] {
   content: ' → ' / '';
 }
 
+/* "Why are they above me?": the user's own row stands out by its tag too, not only its shade. */
+.comparison__yours {
+  background: var(--pass-bg);
+}
+
+.comparison th[scope='row'] {
+  min-width: 8.5rem;
+}
+
+@media (min-width: 48rem) {
+  .comparison th[scope='row'] {
+    min-width: 13rem;
+  }
+}
+
 /* Scan detail: view switch (filter pills; the active one is the bordered one) */
 
 .view-switch {

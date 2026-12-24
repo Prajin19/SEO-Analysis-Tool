@@ -36,7 +36,9 @@ export type SafeHttpErrorCode =
 export const DEFAULT_ALLOWED_PORTS: readonly number[] = [80, 443];
 export const DEFAULT_MAX_REDIRECTS = 5;
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
-const USER_AGENT = 'SEOAnalyzerBot/0.1 (portfolio project; on-page SEO checks)';
+/** The name sites use for this app in their robots.txt. */
+export const BOT_NAME = 'SEOAnalyzerBot';
+const USER_AGENT = `${BOT_NAME}/0.1 (portfolio project; on-page SEO checks)`;
 
 /** Resolves a hostname to all of its addresses, like `dns.lookup(host, { all: true })`. */
 export type ResolveAll = (

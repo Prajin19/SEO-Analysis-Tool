@@ -804,3 +804,41 @@ because the scanner doesn't measure it.
   answer.
 - A shared demo account: visitors could change its data, and each keyword would cost Serper credits.
 - Canned demo results: simpler, but they could show answers the app would never give.
+
+## 032: "Why are they above me?" lists differences, not reasons
+
+**Decision:** On a keyword's page, a button reads the user's page and the best pages of up to three
+sites above it. The answer lists what most of those pages have and the user's page lacks, next to a
+table of all of them.
+
+- **Fixed rules over a few facts:** whether the keyword is in the title, main heading, description and
+  text, and which types of structured data are used. Something counts as missing only if at least 2
+  pages, and more than half of those that could be read, have it. One page's habit isn't a pattern.
+- **Differences, never "this is why".** Links from other sites and reputation matter too and aren't
+  measured, and the page says so. The number of words is shown but never given as advice, because a
+  longer page isn't better by itself.
+- **A button, not a daily job.** Other people's sites are visited only when someone wants the answer, at
+  most 5 times an hour per user. The addresses come from the daily rank check, so a comparison costs no
+  Serper credits.
+- **A polite visitor.** The site's `robots.txt` is followed, each page is requested once and no links are
+  tested. Only facts about other people's pages are stored, never their text. The user's own page is read
+  without asking `robots.txt`, because its rules are for crawlers and the user asked for it to be read.
+- **Untrusted from start to finish.** Every request goes through the same SSRF protection as a scan.
+  Rules in `robots.txt` are matched piece by piece instead of as regular expressions, because a stranger
+  could write one that takes minutes to match.
+- **It runs inside the request.** At most four pages are read at the same time, each with its own time
+  limit, so a queue would add parts without making the answer arrive sooner.
+- **The gaps are worked out when read.** Only the facts are stored, so a changed rule applies to old
+  comparisons too. The demo runs the same rule on invented pages.
+
+**Costs we accept:** sites that refuse automated visitors, and pages built with JavaScript, can't be
+read; their row says why. The keyword must appear in the same words (ignoring case, accents and a plural
+"s"), although search engines understand similar ones. Only the latest comparison is kept.
+
+**Alternatives considered:**
+
+- Asking Gemini why the others rank higher: it would give reasons that nobody can check.
+- Comparing every day: more visits to other people's sites, for answers that mostly nobody reads.
+- A paid SEO data service, which also knows about links: a better answer, but a monthly cost.
+- Running a full scan of each page: it tests up to 25 links per page, on sites that aren't ours.
+- The `robots-parser` package: the rules needed fit in one file, and its input comes from strangers.

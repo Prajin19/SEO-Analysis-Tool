@@ -2,7 +2,7 @@ import type { CreateKeywordRequest } from '@seo/shared';
 import type { ObjectId } from 'mongodb';
 import { AppError } from '../lib/errors.js';
 import type { KeywordDocument, KeywordRepository } from '../models/keywordRepository.js';
-import type { RankingRepository, RankingSnapshotDocument } from '../models/rankingRepository.js';
+import type { RankingRepository, HistoryRow } from '../models/rankingRepository.js';
 import type { Owner } from '../models/scanRepository.js';
 import { hostMatchesDomain } from '../rank/position.js';
 
@@ -44,7 +44,7 @@ export interface KeywordService {
     owner: Owner,
     id: ObjectId,
     range: { from?: Date; to?: Date },
-  ): Promise<RankingSnapshotDocument[]>;
+  ): Promise<HistoryRow[]>;
 }
 
 export interface KeywordServiceDeps {

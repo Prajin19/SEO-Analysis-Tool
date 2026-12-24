@@ -78,6 +78,7 @@ describe('rankRunCommit (in-memory replica set, real transactions)', () => {
     checkedAt,
     position,
     url: position === null ? null : 'https://example.com/shoes',
+    pagesAbove: [{ position: 1, url: 'https://competitor.com/' }],
   });
 
   it('stores the snapshot and completes the run together', async () => {
@@ -98,6 +99,7 @@ describe('rankRunCommit (in-memory replica set, real transactions)', () => {
         checkedAt: T0,
         position: 4,
         url: 'https://example.com/shoes',
+        pagesAbove: [{ position: 1, url: 'https://competitor.com/' }],
       },
     ]);
     expect(await keywordDocs().findOne({ _id: keyword._id })).toMatchObject({

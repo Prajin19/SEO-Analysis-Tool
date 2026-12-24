@@ -9,3 +9,4 @@ export * from './algorithmUpdates.js';
 export * from './changes.js';
 export * from './verdict.js';
 export * from './judgeHistory.js';
+export * from './comparison.js';

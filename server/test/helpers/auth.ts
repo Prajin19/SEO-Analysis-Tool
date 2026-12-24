@@ -23,6 +23,7 @@ export const NO_RATE_LIMITS: RateLimitConfig = {
   authWindowMs: 60_000,
   scanCreations: 1_000_000,
   scanWindowMs: 60_000,
+  comparisons: 1_000_000,
 };
 
 /** A stand-in owner for tests that work below the HTTP layer. */

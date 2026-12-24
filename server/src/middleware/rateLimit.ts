@@ -29,6 +29,8 @@ export interface RateLimitConfig {
   /** Scans a user may create per window. */
   scanCreations: number;
   scanWindowMs: number;
+  /** Comparisons a user may make per scan window. Fewer: they visit other people's sites. */
+  comparisons: number;
 }
 
 export const DEFAULT_RATE_LIMITS: RateLimitConfig = {
@@ -36,6 +38,7 @@ export const DEFAULT_RATE_LIMITS: RateLimitConfig = {
   authWindowMs: 15 * 60 * 1000,
   scanCreations: 10,
   scanWindowMs: 60 * 60 * 1000,
+  comparisons: 5,
 };
 
 /** Creates the shared store for one limiter; `name` keeps the limiters' counts apart. */
@@ -77,15 +80,16 @@ export function createAuthRateLimit(
 
 /**
  * Creation limiter (per logged-in user), used for scans, keywords and linking pages (which starts a
- * scan), each with its own counter.
+ * scan) and comparisons, each with its own counter.
  * Must be mounted after requireAuth.
  */
 export function createCreationRateLimit(
-  name: 'scans' | 'keywords' | 'pages',
+  name: 'scans' | 'keywords' | 'pages' | 'comparisons',
   config: RateLimitConfig,
   store?: RateLimitStore,
 ): RequestHandler {
-  return limiter(config.scanCreations, config.scanWindowMs, store?.(name), (_req, res) =>
+  const limit = name === 'comparisons' ? config.comparisons : config.scanCreations;
+  return limiter(limit, config.scanWindowMs, store?.(name), (_req, res) =>
     authenticatedUser(res)._id.toHexString(),
   );
 }

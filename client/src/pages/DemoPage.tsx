@@ -5,7 +5,8 @@ import { useAuth } from '../auth/AuthProvider';
 import { ChangeCard } from '../features/changes/ChangeCard';
 import { ChangeMarkerList } from '../features/changes/ChangeMarkerList';
 import { changeMarkers } from '../features/changes/changeMarkers';
-import { DEMO_NOW, DEMO_UPDATES, demoKeywords } from '../features/demo/demoData';
+import { ComparisonView } from '../features/comparison/ComparisonView';
+import { DEMO_NOW, DEMO_UPDATES, demoComparison, demoKeywords } from '../features/demo/demoData';
 import { updateMarkers } from '../features/keywords/algorithmUpdates';
 import { RankingChart } from '../features/keywords/RankingChart';
 import { UpdateList } from '../features/keywords/UpdateList';
@@ -26,8 +27,9 @@ function checksIn(snapshots: RankingSnapshot[], { before, after }: ComparedDays)
 }
 
 /**
- * "Did my fix work?" on sample data, for visitors without an account. It makes no API call, so it
- * also works while the server sleeps, and nobody can use it to spend search credits.
+ * "Did my fix work?" and "Why are they above me?" on sample data, for visitors without an
+ * account. It makes no API call, so it also works while the server sleeps, and nobody can use it to
+ * spend search credits.
  */
 export function DemoPage() {
   useDocumentTitle('Demo');
@@ -58,9 +60,9 @@ export function DemoPage() {
           When something else could explain the move, it says so.
         </p>
         <p className="notice" role="note">
-          <strong>Sample data.</strong> This shop, its edits and its rankings are made up. The
-          Google updates are real, and the verdicts are worked out by the app’s own rules, as of{' '}
-          {formatDate(DEMO_NOW.toISOString())}.
+          <strong>Sample data.</strong> This shop, its edits, its rankings and the pages above it
+          are made up. The Google updates are real, and the verdicts are worked out by the app’s own
+          rules, as of {formatDate(DEMO_NOW.toISOString())}.
         </p>
 
         <section className="card" aria-labelledby="demo-chart">
@@ -95,6 +97,16 @@ export function DemoPage() {
             )}
           />
         ))}
+
+        <section className="card stack" aria-labelledby="demo-why">
+          <h2 id="demo-why">Why are they above me?</h2>
+          <p>
+            What should you fix next? The app reads the top pages above yours and lists what most of
+            them have that yours doesn’t. This comparison led to the new main heading above, which
+            is still being measured.
+          </p>
+          <ComparisonView {...demoComparison} />
+        </section>
 
         {!user && (
           <section className="card stack" aria-labelledby="demo-next">

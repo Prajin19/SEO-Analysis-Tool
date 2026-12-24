@@ -3,6 +3,7 @@ import express, { type Express } from 'express';
 import type { Db } from 'mongodb';
 import { createAuthController } from './controllers/authController.js';
 import { createChangesController } from './controllers/changesController.js';
+import { createComparisonController } from './controllers/comparisonController.js';
 import { createCronController, type CronOptions } from './controllers/cronController.js';
 import { createHealthController } from './controllers/healthController.js';
 import { createKeywordsController } from './controllers/keywordsController.js';
@@ -20,6 +21,7 @@ import {
   type RateLimitStore,
 } from './middleware/rateLimit.js';
 import { createRequireAuth } from './middleware/requireAuth.js';
+import { createComparisonRepository } from './models/comparisonRepository.js';
 import { createKeywordRepository } from './models/keywordRepository.js';
 import { createRankingRepository } from './models/rankingRepository.js';
 import { createScanRepository } from './models/scanRepository.js';
@@ -32,6 +34,7 @@ import { createKeywordsRouter } from './routes/keywords.js';
 import { createScansRouter } from './routes/scans.js';
 import { createAuthService } from './services/authService.js';
 import { createChangesService } from './services/changesService.js';
+import { createComparisonService } from './services/comparisonService.js';
 import {
   createKeywordService,
   type EnqueuePageScan,
@@ -46,7 +49,7 @@ import {
 export interface AppDeps {
   /** The database to use (Atlas in production, an in-memory server in tests). */
   db: Db;
-  /** The SSRF-guarded HTTP client used for every scan request. */
+  /** The SSRF-guarded HTTP client used for every scan and comparison. */
   http: SafeHttpClient;
   /** Session signing key and cookie settings (from loadServerEnv()). Required: no default. */
   session: SessionConfig;
@@ -124,6 +127,12 @@ export function createApp({
     rankings,
     scans: createScanRepository(db),
   });
+  const comparisonService = createComparisonService({
+    keywords,
+    rankings,
+    comparisons: createComparisonRepository(db),
+    http,
+  });
   const keywordService = createKeywordService({
     keywords,
     rankings,
@@ -165,12 +174,14 @@ export function createApp({
     createKeywordsRouter(
       createKeywordsController(keywordService),
       createChangesController(changesService),
+      createComparisonController(comparisonService),
       requireAuth,
       // The same per-user rule as scan creation (10 per hour), with its own counter. This is
       // baseline abuse protection only: it does not by itself keep users from exhausting the
       // shared daily Serper cap (SERPER_DAILY_CAP), which is enforced separately.
       createCreationRateLimit('keywords', limits, rateLimitStore),
       createCreationRateLimit('pages', limits, rateLimitStore),
+      createCreationRateLimit('comparisons', limits, rateLimitStore),
     ),
   );
   if (cron) app.use('/api/cron', createCronRouter(createCronController(cron)));

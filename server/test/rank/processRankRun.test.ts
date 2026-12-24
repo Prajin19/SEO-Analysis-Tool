@@ -148,6 +148,7 @@ describe('processRankRun (in-memory replica set + in-memory SERP store)', () => 
           checkedAt: T0,
           position: 2,
           url: 'https://blog.example.com/best-shoes',
+          pagesAbove: [{ position: 1, url: 'https://competitor.com/shoes' }],
           createdAt: T0,
         },
       ]);
@@ -171,7 +172,11 @@ describe('processRankRun (in-memory replica set + in-memory SERP store)', () => 
         position: null,
         url: null,
       });
-      expect(await rows().findOne()).toMatchObject({ position: null, url: null });
+      expect(await rows().findOne()).toMatchObject({
+        position: null,
+        url: null,
+        pagesAbove: [{ position: 1, url: 'https://competitor.com/shoes' }],
+      });
     });
 
     it('a finished run is not run again (the same job delivered twice)', async () => {

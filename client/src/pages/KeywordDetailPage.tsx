@@ -8,6 +8,7 @@ import { EmptyState, ErrorState, FormError, LoadingState } from '../components/S
 import { StatTile, StatTiles } from '../components/StatTile';
 import { ChangeMarkerList } from '../features/changes/ChangeMarkerList';
 import { changeMarkers } from '../features/changes/changeMarkers';
+import { WhyAbove } from '../features/comparison/WhyAbove';
 import { updateMarkers } from '../features/keywords/algorithmUpdates';
 import { countryName } from '../features/keywords/countries';
 import { PeriodPicker } from '../features/keywords/PeriodPicker';
@@ -92,6 +93,12 @@ export function KeywordDetailPage() {
           {keyword.targetDomain} · {countryName(keyword.country)} · Last check:{' '}
           <PositionText keyword={keyword} /> ({formatDateTime(keyword.lastCheckedAt)}) · Next check:{' '}
           {formatDateTime(keyword.nextCheckAt)}
+        </p>
+      )}
+      {keyword && (
+        // The section is below the list of checks, which can be hundreds of rows long.
+        <p>
+          <a href="#why-above">Why are they above me?</a>
         </p>
       )}
 
@@ -189,6 +196,7 @@ export function KeywordDetailPage() {
           </section>
         </>
       )}
+      {keyword && <WhyAbove keyword={keyword} />}
       {keyword && (
         <WatchedPage
           keyword={keyword}

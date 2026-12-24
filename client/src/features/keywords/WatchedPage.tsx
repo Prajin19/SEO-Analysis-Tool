@@ -26,6 +26,7 @@ export function WatchedPage({ keyword, rankingUrl }: WatchedPageProps) {
     onSuccess: (updated) => {
       setDraft(null);
       void queryClient.invalidateQueries({ queryKey: queryKeys.changes(updated.id) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.comparison(updated.id) });
       queryClient.setQueryData<Keyword[]>(queryKeys.keywords, (items) =>
         items?.map((item) => (item.id === updated.id ? updated : item)),
       );

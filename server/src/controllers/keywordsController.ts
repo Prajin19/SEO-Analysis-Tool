@@ -12,7 +12,7 @@ import type { RequestHandler } from 'express';
 import { AppError } from '../lib/errors.js';
 import { authenticatedOwner } from '../middleware/requireAuth.js';
 import type { KeywordDocument } from '../models/keywordRepository.js';
-import type { RankingSnapshotDocument } from '../models/rankingRepository.js';
+import type { HistoryRow } from '../models/rankingRepository.js';
 import { parseObjectId } from '../models/scanRepository.js';
 import type { KeywordService } from '../services/keywordService.js';
 import { parseRequest, sendJson } from './respond.js';
@@ -96,7 +96,7 @@ function toKeyword(doc: KeywordDocument): Keyword {
   };
 }
 
-function toSnapshot(doc: RankingSnapshotDocument): RankingSnapshot {
+function toSnapshot(doc: HistoryRow): RankingSnapshot {
   return {
     slotStart: doc.slotStart.toISOString(),
     checkedAt: doc.checkedAt.toISOString(),

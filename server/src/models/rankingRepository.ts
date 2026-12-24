@@ -17,6 +17,12 @@ import type { Owner } from './scanRepository.js';
  * lease, so a snapshot is stored if and only if the lease holder completed the run.
  */
 
+/** A search result's address and its place in the results. */
+export interface RankedPage {
+  position: number;
+  url: string;
+}
+
 /** One rank-check result, as stored in MongoDB. */
 export interface RankingSnapshotDocument {
   _id: ObjectId;
@@ -31,10 +37,14 @@ export interface RankingSnapshotDocument {
   position: number | null;
   /** The ranking URL, or null when not found. */
   url: string | null;
+  /** The results above `url`, or all of them when not found. Missing in older snapshots. */
+  pagesAbove?: RankedPage[];
   createdAt: Date;
 }
 
-export type NewSnapshot = Omit<RankingSnapshotDocument, '_id' | 'createdAt'>;
+export type NewSnapshot = Required<Omit<RankingSnapshotDocument, '_id' | 'createdAt'>>;
+/** A row of the history, which doesn't need the pages above. */
+export type HistoryRow = Omit<RankingSnapshotDocument, 'pagesAbove'>;
 
 export interface ListSnapshotsOptions {
   /** Inclusive lower bound on checkedAt. */
@@ -55,12 +65,14 @@ export interface RankingRepository {
     options?: { session?: ClientSession },
   ): Promise<RankingSnapshotDocument>;
   findByRunId(runId: string): Promise<RankingSnapshotDocument | null>;
+  /** The owner's newest snapshot for a keyword, with the pages above. */
+  findLatest(owner: Owner, keywordId: ObjectId): Promise<RankingSnapshotDocument | null>;
   /** The owner's snapshots for one keyword, newest first. Empty for someone else's keyword. */
   listForKeyword(
     owner: Owner,
     keywordId: ObjectId,
     options?: ListSnapshotsOptions,
-  ): Promise<RankingSnapshotDocument[]>;
+  ): Promise<HistoryRow[]>;
   /** Only the positions of several of the owner's keywords, checked at or after `from`. */
   listPositions(owner: Owner, keywordIds: ObjectId[], from: Date): Promise<PositionRow[]>;
 }
@@ -99,6 +111,9 @@ export function createRankingRepository(
 
     findByRunId: (runId) => rankings.findOne({ runId }),
 
+    findLatest: (owner, keywordId) =>
+      rankings.findOne({ userId: owner.userId, keywordId }, { sort: { checkedAt: -1, _id: -1 } }),
+
     listForKeyword(owner, keywordId, { from, to, limit = RANKING_LIST_MAX } = {}) {
       if (!Number.isInteger(limit) || limit < 1 || limit > RANKING_LIST_MAX) {
         throw new RangeError(`limit must be an integer from 1 to ${RANKING_LIST_MAX}`);
@@ -107,7 +122,11 @@ export function createRankingRepository(
       if (from || to) {
         filter.checkedAt = { ...(from ? { $gte: from } : {}), ...(to ? { $lte: to } : {}) };
       }
-      return rankings.find(filter).sort({ checkedAt: -1, _id: -1 }).limit(limit).toArray();
+      return rankings
+        .find<HistoryRow>(filter, { projection: { pagesAbove: 0 } })
+        .sort({ checkedAt: -1, _id: -1 })
+        .limit(limit)
+        .toArray();
     },
 
     listPositions: (owner, keywordIds, from) =>

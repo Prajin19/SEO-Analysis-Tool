@@ -1,6 +1,7 @@
 import {
   AuthResponseSchema,
   ChangeListResponseSchema,
+  ComparisonResponseSchema,
   KeywordListResponseSchema,
   KeywordSchema,
   RankingListResponseSchema,
@@ -8,6 +9,7 @@ import {
   ScanSchema,
   ScanTrendsResponseSchema,
   type ChangeListResponse,
+  type ComparisonResponse,
   type CreateKeywordRequest,
   type Keyword,
   type LoginRequest,
@@ -32,6 +34,7 @@ export const queryKeys = {
   scan: (id: string) => ['scan', id] as const,
   keywords: ['keywords'] as const,
   changes: (id: string) => ['changes', id] as const,
+  comparison: (id: string) => ['comparison', id] as const,
   rankings: (id: string, from?: string, to?: string) =>
     ['rankings', id, from ?? '', to ?? ''] as const,
 };
@@ -120,6 +123,17 @@ export const keywordsApi = {
   /** The changes to the watched page, each with a verdict, newest first. */
   changes: (id: string): Promise<ChangeListResponse> =>
     request(`/keywords/${encodeURIComponent(id)}/changes`, { schema: ChangeListResponseSchema }),
+
+  /** The latest comparison with the pages above, and whether a new one is possible. */
+  comparison: (id: string): Promise<ComparisonResponse> =>
+    request(`/keywords/${encodeURIComponent(id)}/comparison`, { schema: ComparisonResponseSchema }),
+
+  /** Reads the pages now; resolves when that has finished. */
+  compare: (id: string): Promise<ComparisonResponse> =>
+    request(`/keywords/${encodeURIComponent(id)}/comparison`, {
+      method: 'POST',
+      schema: ComparisonResponseSchema,
+    }),
 
   /** `from` / `to`: ISO 8601 date-times with a timezone (both inclusive). Newest first. */
   rankings: async (
