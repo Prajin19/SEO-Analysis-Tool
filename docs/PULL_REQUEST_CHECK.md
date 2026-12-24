@@ -37,7 +37,7 @@ jobs:
   seo:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - run: npm ci && npm run build
@@ -153,9 +153,8 @@ push. The same result is on the run's summary page.
   nearly empty to it.
 - At most 25 links are tested per page.
 - The site must be at the root of its address, not in a folder such as `example.com/shop`.
-- So far it has only run on the author's computer, with a stand-in for GitHub and with this
-  project's live site. The Vercel setup follows Vercel's documentation but hasn't been tried with a real
-  protected preview.
+- It runs on this project's own pull requests, on sites served by GitHub's machine. The Vercel setup
+  follows Vercel's documentation but hasn't been tried with a real protected preview.
 
 ## Working on it
 
