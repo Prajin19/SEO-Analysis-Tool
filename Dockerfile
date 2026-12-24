@@ -17,6 +17,7 @@ COPY package.json package-lock.json ./
 COPY shared/package.json shared/
 COPY server/package.json server/
 COPY client/package.json client/
+COPY action/package.json action/
 # Exact versions from the lockfile. Dev dependencies are included on purpose: the server runs
 # its TypeScript through tsx (a root dev dependency), exactly like `npm start -w server`.
 RUN npm ci --workspace=server --workspace=shared --include-workspace-root --no-audit --no-fund
@@ -46,6 +47,7 @@ COPY package.json package-lock.json tsconfig.base.json ./
 COPY shared/package.json shared/
 COPY server/package.json server/
 COPY client/package.json client/
+COPY action/package.json action/
 RUN npm ci --workspace=client --workspace=shared --include-workspace-root --no-audit --no-fund
 COPY shared ./shared
 COPY client ./client

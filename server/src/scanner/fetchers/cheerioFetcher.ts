@@ -33,6 +33,7 @@ export async function fetchPage(client: SafeHttpClient, url: string): Promise<Pa
   if (mediaType(contentType) !== 'text/html') {
     throw new AppError('NOT_HTML', 'The URL did not return an HTML page', {
       contentType: contentType ?? null,
+      status: response.status,
     });
   }
 

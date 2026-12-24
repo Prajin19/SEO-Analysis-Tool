@@ -41,7 +41,13 @@ describe('analyzePage: good fixture', () => {
         lang: 'en',
         viewport: 'width=device-width, initial-scale=1',
         baseHref: null,
-        robots: { noindex: false, nofollow: false, directives: [], sources: [] },
+        robots: {
+          noindex: false,
+          nofollow: false,
+          directives: [],
+          sources: [],
+          noindexSources: [],
+        },
       },
       headings: {
         total: 4,
@@ -108,6 +114,7 @@ describe('analyzePage: bad fixture (malformed, with every problem)', () => {
       nofollow: true,
       directives: ['noindex', 'nofollow', 'noarchive'],
       sources: ['meta', 'x-robots-tag'],
+      noindexSources: ['meta'],
     });
   });
 

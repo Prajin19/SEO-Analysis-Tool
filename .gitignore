@@ -3,6 +3,8 @@ node_modules/
 
 # Build and test output
 dist/
+# GitHub runs the action from the repository, so its packaged file is committed.
+!action/dist/
 coverage/
 *.tsbuildinfo
 

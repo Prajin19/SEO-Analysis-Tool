@@ -22,13 +22,14 @@
   <b><a href="https://prajin19-seo-analyzer.vercel.app/demo">See the demo</a></b> (sample data, no account needed)
 </p>
 
-<sub>1,480 tests, 32 documented design decisions and 1 command to run it</sub>
+<sub>1,596 tests, 33 documented design decisions and 1 command to run it</sub>
 
 > **Featured snippet**
 >
 > **SEO Analyzer** is a full-stack web app that scans a web page, scores its on-page SEO from 0 to
 > 100, tells you what to fix first, tracks where your site ranks on Google, shows what the
 > pages above yours have that it doesn't, and tells you whether the ranking moved after you changed it.
+> It also checks pull requests, before a mistake goes live.
 > Every number is computed in code. AI is only allowed to explain the numbers, and its answer is
 > checked before anyone sees it.
 
@@ -75,6 +76,30 @@ reputation matter too, and it can't measure them.
 
 It is a polite visitor. It follows each site's `robots.txt`, requests each page once, and keeps only
 facts about other people's pages, never their text.
+
+<sub>seo-analyzer › pull requests</sub>
+
+### Does this change hurt our SEO?
+
+The same scanner also runs as a **GitHub Action**. It compares the changed version of a site with the
+live one, and comments on the pull request **only what the change itself breaks or fixes**. From a test
+with two small sample sites:
+
+> **SEO check: 3 new problems, 1 fixed**
+>
+> | Page       | Live | This change |
+> | ---------- | ---- | ----------- |
+> | `/pricing` | 80   | **70**      |
+>
+> - **New:** The page has no H1 heading. _Fix:_ Add one &lt;h1&gt; that states the main topic of the page.
+> - **Worse:** 2 of 2 images have no alt attribute. Before: 1 of 1 image has no alt attribute.
+> - **Fixed:** 2 links are broken (404 or 410).
+
+<sub>Shortened: the full comment also lists the links and the other fixes.</sub>
+
+The hard part is not raising false alarms. A preview has another address, another speed and often a
+header that hides it from search engines, and none of that is the author's mistake.
+[Add it to your repository](docs/PULL_REQUEST_CHECK.md)
 
 <sub>seo-analyzer › scans › overview</sub>
 
@@ -252,6 +277,7 @@ erDiagram
 shared/   Zod schemas, checks and scoring, used by browser and server
 server/   API, workers, scanner, tests    routes → controllers → services → models
 client/   React app and its tests
+action/   GitHub Action for pull requests (action.yml), and its tests
 docker/   nginx configuration
 docs/     Reference, local setup guide and decision log
 ```
@@ -272,7 +298,7 @@ docs/     Reference, local setup guide and decision log
 | **4** | **A bill that can't run away**              | Paid calls go through a cache, a lock that lets one caller through, and an atomic daily cap.                                                                                                                                                                                                   |
 | **5** | **It admits what it doesn't know**          | Unverified links aren't called broken, missing rankings aren't drawn as numbers, a difference from a higher page isn't called the reason, and server timing isn't passed off as Core Web Vitals.                                                                                               |
 | **6** | **It checks its own advice**                | After a fix, it compares rankings before and after, and rules out Google updates, other edits and normal movement before it says anything.                                                                                                                                                     |
-| **7** | **Every decision is written down**          | [32 decision records](docs/decisions.md) give the reason for each choice and the alternatives that were turned down.                                                                                                                                                                           |
+| **7** | **Every decision is written down**          | [33 decision records](docs/decisions.md) give the reason for each choice and the alternatives that were turned down.                                                                                                                                                                           |
 
 <details>
 <summary><b>Security at a glance</b></summary>
@@ -370,12 +396,12 @@ npm run scan -w server -- https://example.com
 
 ![Search: is it tested?](docs/assets/q-quality.svg)
 
-|            |                                                                                                                     |
-| ---------- | ------------------------------------------------------------------------------------------------------------------- |
-| **1,480**  | automated tests (1,287 server, 193 client), all run on every push against a real Redis                              |
-| **16,000** | lines of test code for 17,300 lines of application code                                                             |
-| **0**      | real external services called by the tests                                                                          |
-| **2**      | CI jobs: one for lint, formatting, types and tests, and one that builds the Docker stack and tests it through nginx |
+|            |                                                                                                                                                   |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **1,596**  | automated tests (1,328 server, 193 client, 75 action), run on every push with a real Redis                                                        |
+| **17,100** | lines of test code for 18,300 lines of application code                                                                                           |
+| **0**      | real external services called by the tests                                                                                                        |
+| **3**      | CI jobs: lint, formatting, types and tests; the Docker stack, built and tested through nginx; and, for pull requests, the project's own SEO check |
 
 The tests cover what usually goes wrong in production: ten workers racing for one job, a lease that
 expires halfway, a job cut off by a restart, website names that resolve to private addresses, and AI
@@ -424,6 +450,15 @@ then shows whether it moved the ranking. [Decision 032](docs/decisions.md)
 </details>
 
 <details>
+<summary><b>Why does the pull request check compare instead of just scoring?</b></summary>
+<br />
+
+A score of 70 doesn't say whether this change caused it. Comparing with the live site does, and
+problems that were there before don't bother the author. [Decision 033](docs/decisions.md)
+
+</details>
+
+<details>
 <summary><b>Isn't a unique index enough to prevent duplicate rankings?</b></summary>
 <br />
 
@@ -459,6 +494,7 @@ transactions on a replica set, and a single member is enough.
 - Pages are read as HTML, without running JavaScript, so content rendered in the browser isn't seen.
 - A verdict on a fix compares before and after. It isn't a controlled experiment, and edits to the body text aren't noticed.
 - A comparison looks for the keyword in the same words and doesn't know about links from other sites. So far it has only been tested with made-up pages, not on real sites.
+- The pull request check hasn't been tried on a real protected Vercel preview yet.
 - Rankings cover the top 10 organic results, and speed is measured from the server, not by real visitors.
 - The automated tests use a stand-in for Gemini. One live check, on a single public page with `gemini-3.5-flash-lite`, passed both gates and matched the scan's findings. Answer quality across many pages hasn't been evaluated.
 - Outside Vercel, rate limits live in memory, so it is meant to run as one server process. On Vercel they are shared through Redis.
@@ -483,6 +519,7 @@ that can be revoked.
 [Reference: configuration, API, jobs](docs/REFERENCE.md) &nbsp;·&nbsp;
 [Decision log](docs/decisions.md) &nbsp;·&nbsp;
 [Windows setup guide](docs/RUNNING_LOCALLY.md) &nbsp;·&nbsp;
+[Pull request check](docs/PULL_REQUEST_CHECK.md) &nbsp;·&nbsp;
 [CI runs](https://github.com/Prajin19/SEO-Analysis-Tool/actions)
 
-<p align="center"><sub>Designed and built by <a href="https://github.com/Prajin19">Prajin19</a></sub></p>
+<p align="center"><sub>Designed and built by <a href="https://github.com/Prajin19">Prajin19</a> &nbsp;·&nbsp; <a href="LICENSE">MIT licence</a></sub></p>

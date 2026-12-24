@@ -20,7 +20,9 @@ export default defineConfig(
     // SSRF rule: code that handles user-supplied URLs must not open network connections
     // itself. Every such request goes through server/src/net/safeHttp.ts, the only place
     // allowed to use undici. (Tests are excluded: their local test server needs node:http.)
-    files: ['server/src/scanner/**/*.ts', 'server/scripts/**/*.ts'],
+    files: ['server/src/scanner/**/*.ts', 'server/scripts/**/*.ts', 'action/src/**/*.ts'],
+    // Calls GitHub's own API, at the address GitHub's runner gives it.
+    ignores: ['action/src/comment.ts'],
     rules: {
       'no-restricted-imports': [
         'error',

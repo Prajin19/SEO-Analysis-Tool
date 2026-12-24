@@ -48,6 +48,47 @@ jobs:
         env:
           TEST_REDIS_URL: redis://127.0.0.1:6379
 
+  seo:
+    # The project's own GitHub Action (action.yml), used on itself: compares the web app of the
+    # pull request with the live one, and comments what the change breaks or fixes. It only warns.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write # for the comment; pull requests from forks stay read-only
+    concurrency:
+      # A newer push replaces a run that is still going, so two runs never both post a comment.
+      group: seo-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false # the steps below run the pull request's code
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies (exact versions from package-lock.json)
+        run: npm ci
+
+      - name: Build the web app and serve it on this machine
+        # Vercel's own preview is behind a login. This needs no secret, so it works for forks too.
+        run: |
+          npm run build -w client
+          npm run preview -w client -- --host 127.0.0.1 --port 4173 --strictPort &
+          curl --silent --show-error --fail --output /dev/null \
+            --retry 20 --retry-delay 1 --retry-connrefused http://127.0.0.1:4173/
+
+      - name: Compare with the live site
+        uses: ./
+        with:
+          preview-url: http://127.0.0.1:4173
+          live-url: https://prajin19-seo-analyzer.vercel.app
+          allow-local: true
+
   docker:
     # Builds both images and starts the whole Compose stack, so a broken Dockerfile, nginx config
     # or compose.yaml is caught on every push, not the first time someone tries to run it.

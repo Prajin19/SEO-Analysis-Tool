@@ -31,13 +31,49 @@ export const FETCH_PERFORMANCE_THRESHOLDS = {
 /** A section's overall result. */
 export type CheckStatus = 'pass' | 'warn' | 'fail';
 
-/** One observation. `info` is shown but never changes the section's status. */
-export interface CheckFinding {
-  level: 'pass' | 'info' | 'warn' | 'fail';
+/** Every problem the checks can find. The names stay the same when the wording changes. */
+export const PROBLEM_IDS = [
+  'title-missing',
+  'title-too-short',
+  'title-too-long',
+  'title-repeated',
+  'description-missing',
+  'description-too-short',
+  'description-too-long',
+  'description-repeated',
+  'h1-missing',
+  'h1-repeated',
+  'heading-levels-skipped',
+  'headings-empty',
+  'canonical-missing',
+  'canonical-repeated',
+  'canonical-invalid',
+  'canonical-other-host',
+  'alt-missing',
+  'broken-links',
+  'http-error',
+  'slow-response',
+  'redirect-chain',
+  'noindex',
+  'language-missing',
+  'viewport-missing',
+] as const;
+export type ProblemId = (typeof PROBLEM_IDS)[number];
+
+interface Observation {
   message: string;
   /** What to change, for `warn` and `fail` findings: the fix list shows it next to the issue. */
   fix?: string;
 }
+
+/** Something to improve. A section has each problem at most once. */
+export interface Problem extends Observation {
+  level: 'warn' | 'fail';
+  id: ProblemId;
+}
+
+/** One observation. `info` is shown but never changes the section's status. */
+export type CheckFinding = Problem | (Observation & { level: 'pass' | 'info' });
 
 export interface SectionCheck {
   /** The worst finding's level (`info` counts as pass). */
@@ -61,9 +97,12 @@ export type ScanChecks = Record<ScanCheckSection, SectionCheck>;
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
+export const isProblem = (finding: CheckFinding): finding is Problem =>
+  finding.level === 'warn' || finding.level === 'fail';
+
 /** Builds a section: its status is the worst finding; with no issues, the pass note is used. */
 function section(findings: CheckFinding[], passMessage: string): SectionCheck {
-  const issues = findings.filter((f) => f.level === 'warn' || f.level === 'fail');
+  const issues = findings.filter(isProblem);
   const status: CheckStatus = issues.some((f) => f.level === 'fail')
     ? 'fail'
     : issues.length > 0
@@ -76,13 +115,15 @@ function section(findings: CheckFinding[], passMessage: string): SectionCheck {
 }
 
 function lengthFinding(
+  id: 'title' | 'description',
   what: string,
   length: number,
   range: { min: number; max: number },
-): CheckFinding | null {
+): Problem | null {
   if (length >= range.min && length <= range.max) return null;
   return {
     level: 'warn',
+    id: length < range.min ? `${id}-too-short` : `${id}-too-long`,
     message: `${what} is ${plural(length, 'character')}; ${range.min}–${range.max} is recommended.`,
     fix:
       length < range.min
@@ -98,6 +139,7 @@ function checkTitle({ title }: ScanResult): SectionCheck {
       [
         {
           level: 'fail',
+          id: 'title-missing',
           message: 'The page has no <title>.',
           fix: 'Add one <title> in the <head> that describes this page in 30–60 characters.',
         },
@@ -106,11 +148,12 @@ function checkTitle({ title }: ScanResult): SectionCheck {
     );
   }
   const findings: CheckFinding[] = [];
-  const length = lengthFinding('The title', title.length, range);
+  const length = lengthFinding('title', 'The title', title.length, range);
   if (length) findings.push(length);
   if (title.count > 1) {
     findings.push({
       level: 'warn',
+      id: 'title-repeated',
       message: `The page has ${title.count} <title> elements; only the first one is used.`,
       fix: 'Remove the extra <title> elements and keep one.',
     });
@@ -128,6 +171,7 @@ function checkMetaDescription({ metaDescription: meta }: ScanResult): SectionChe
       [
         {
           level: 'warn',
+          id: 'description-missing',
           message: 'No meta description: search engines will write their own snippet.',
           fix: 'Add <meta name="description"> summarizing the page in 70–160 characters.',
         },
@@ -136,11 +180,12 @@ function checkMetaDescription({ metaDescription: meta }: ScanResult): SectionChe
     );
   }
   const findings: CheckFinding[] = [];
-  const length = lengthFinding('The meta description', meta.length, range);
+  const length = lengthFinding('description', 'The meta description', meta.length, range);
   if (length) findings.push(length);
   if (meta.count > 1) {
     findings.push({
       level: 'warn',
+      id: 'description-repeated',
       message: `The page has ${meta.count} meta descriptions; keep exactly one.`,
       fix: 'Remove the extra meta description tags.',
     });
@@ -156,12 +201,14 @@ function checkHeadings({ headings }: ScanResult): SectionCheck {
   if (headings.h1Count === 0) {
     findings.push({
       level: 'fail',
+      id: 'h1-missing',
       message: 'The page has no H1 heading.',
       fix: 'Add one <h1> that states the main topic of the page.',
     });
   } else if (headings.h1Count > 1) {
     findings.push({
       level: 'warn',
+      id: 'h1-repeated',
       message: `The page has ${headings.h1Count} H1 headings; one is recommended.`,
       fix: 'Keep one <h1> for the main topic and turn the others into <h2>.',
     });
@@ -171,6 +218,7 @@ function checkHeadings({ headings }: ScanResult): SectionCheck {
     const example = first ? ` (e.g. h${first.from} → h${first.to})` : '';
     findings.push({
       level: 'warn',
+      id: 'heading-levels-skipped',
       message: `Heading levels are skipped ${plural(headings.skips.length, 'time')}${example}.`,
       fix: 'Use heading levels in order (h2 under h1, h3 under h2) and style them with CSS instead.',
     });
@@ -178,6 +226,7 @@ function checkHeadings({ headings }: ScanResult): SectionCheck {
   if (headings.emptyCount > 0) {
     findings.push({
       level: 'warn',
+      id: 'headings-empty',
       message: `${plural(headings.emptyCount, 'heading')} ${headings.emptyCount === 1 ? 'is' : 'are'} empty.`,
       fix: 'Give every heading text, or remove the empty heading elements.',
     });
@@ -191,6 +240,7 @@ function checkCanonical({ canonical }: ScanResult): SectionCheck {
       [
         {
           level: 'warn',
+          id: 'canonical-missing',
           message: 'No canonical link: duplicate URLs of this page may be indexed separately.',
           fix: 'Add <link rel="canonical" href="…"> with the absolute URL of this page.',
         },
@@ -202,6 +252,7 @@ function checkCanonical({ canonical }: ScanResult): SectionCheck {
   if (canonical.count > 1) {
     findings.push({
       level: 'fail',
+      id: 'canonical-repeated',
       message: `The page has ${canonical.count} canonical links; search engines may ignore them all.`,
       fix: 'Keep exactly one canonical link.',
     });
@@ -209,12 +260,14 @@ function checkCanonical({ canonical }: ScanResult): SectionCheck {
   if (canonical.resolved === null) {
     findings.push({
       level: 'fail',
+      id: 'canonical-invalid',
       message: 'The canonical link is not a valid URL.',
       fix: 'Set the canonical href to a valid absolute URL.',
     });
   } else if (canonical.sameHost === false) {
     findings.push({
       level: 'warn',
+      id: 'canonical-other-host',
       message: 'The canonical link points to a different host.',
       fix: 'Point the canonical link at this site, unless the page really is a copy of the other one.',
     });
@@ -228,6 +281,7 @@ function checkImages({ images }: ScanResult): SectionCheck {
   if (images.missingAlt > 0) {
     findings.push({
       level: 'warn',
+      id: 'alt-missing',
       message: `${images.missingAlt} of ${plural(images.total, 'image')} ${images.missingAlt === 1 ? 'has' : 'have'} no alt attribute.`,
       fix: 'Describe each image in its alt attribute, or use alt="" for purely decorative images.',
     });
@@ -244,6 +298,7 @@ function checkLinks({ linkChecks }: ScanResult): SectionCheck {
   if (linkChecks.broken.length > 0) {
     findings.push({
       level: 'fail',
+      id: 'broken-links',
       message: `${plural(linkChecks.broken.length, 'link')} ${linkChecks.broken.length === 1 ? 'is' : 'are'} broken (404 or 410).`,
       fix: 'Update or remove the broken links (listed under Links).',
     });
@@ -268,6 +323,7 @@ function checkPerformance({ fetchPerf }: ScanResult): SectionCheck {
   if (fetchPerf.status >= 400) {
     findings.push({
       level: 'fail',
+      id: 'http-error',
       message: `The page answered with HTTP ${fetchPerf.status}.`,
       fix: 'Make the page return HTTP 200, or redirect it to a page that does.',
     });
@@ -275,12 +331,14 @@ function checkPerformance({ fetchPerf }: ScanResult): SectionCheck {
   if (fetchPerf.ttfbMs > t.ttfbPoorMs) {
     findings.push({
       level: 'fail',
+      id: 'slow-response',
       message: `Time to first byte was ${fetchPerf.ttfbMs} ms (over ${t.ttfbPoorMs} ms is slow).`,
       fix: 'Speed up the server response: cache pages, use a CDN, or reduce server-side work.',
     });
   } else if (fetchPerf.ttfbMs > t.ttfbGoodMs) {
     findings.push({
       level: 'warn',
+      id: 'slow-response',
       message: `Time to first byte was ${fetchPerf.ttfbMs} ms (up to ${t.ttfbGoodMs} ms is good).`,
       fix: 'Speed up the server response: cache pages, use a CDN, or reduce server-side work.',
     });
@@ -288,6 +346,7 @@ function checkPerformance({ fetchPerf }: ScanResult): SectionCheck {
   if (fetchPerf.redirects > t.maxRedirects) {
     findings.push({
       level: 'warn',
+      id: 'redirect-chain',
       message: `The page was reached after ${plural(fetchPerf.redirects, 'redirect')}.`,
       fix: 'Link straight to the final URL so visitors and crawlers skip the redirect chain.',
     });
@@ -300,6 +359,7 @@ function checkIndexing({ document }: ScanResult): SectionCheck {
   if (document.robots.noindex) {
     findings.push({
       level: 'fail',
+      id: 'noindex',
       message: 'The page tells search engines not to index it (noindex).',
       fix: 'If the page should appear in search, remove noindex from the robots meta tag and the X-Robots-Tag header.',
     });
@@ -307,6 +367,7 @@ function checkIndexing({ document }: ScanResult): SectionCheck {
   if (document.lang === null) {
     findings.push({
       level: 'warn',
+      id: 'language-missing',
       message: 'The <html> element has no lang attribute.',
       fix: 'Declare the page language, e.g. <html lang="en">.',
     });
@@ -314,6 +375,7 @@ function checkIndexing({ document }: ScanResult): SectionCheck {
   if (document.viewport === null) {
     findings.push({
       level: 'warn',
+      id: 'viewport-missing',
       message: 'No viewport meta tag: the page may not display well on mobile.',
       fix: 'Add <meta name="viewport" content="width=device-width, initial-scale=1">.',
     });

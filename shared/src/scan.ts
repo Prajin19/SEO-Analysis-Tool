@@ -56,6 +56,8 @@ export const RobotsMetricsSchema = z.object({
   directives: z.array(z.string()).max(METRIC_LIMITS.maxRobotsDirectives),
   /** Where the applicable directives came from. */
   sources: z.array(z.enum(['meta', 'x-robots-tag'])),
+  /** Which of them say noindex. Scans stored before this was measured lack the field. */
+  noindexSources: z.array(z.enum(['meta', 'x-robots-tag'])).optional(),
 });
 export type RobotsMetrics = z.infer<typeof RobotsMetricsSchema>;
 

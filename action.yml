@@ -1,0 +1,33 @@
+name: SEO check for pull requests
+description: Compares a preview of your site with the live one and comments what the change breaks or fixes.
+author: Prajin19
+branding:
+  icon: search
+  color: blue
+
+inputs:
+  preview-url:
+    description: Address of the changed site, without a path. For example the pull request's preview.
+    required: true
+  live-url:
+    description: Address of the live site, without a path.
+    required: true
+  pages:
+    description: Paths to check, one per line, at most 5.
+    default: /
+  fail-on-new-problems:
+    description: Set to true to make the check fail when there are new problems, instead of only listing them.
+    default: 'false'
+  allow-local:
+    description: Set to true to check a site that runs on the same machine, such as http://localhost:3000.
+    default: 'false'
+  vercel-bypass-secret:
+    description: Vercel's "Protection Bypass for Automation" secret, for previews behind a login. Sent only to the preview.
+    required: false
+  github-token:
+    description: Lets the check comment on the pull request. Keep the default, and give the job "pull-requests write" permission.
+    default: ${{ github.token }}
+
+runs:
+  using: node24
+  main: action/dist/index.js
