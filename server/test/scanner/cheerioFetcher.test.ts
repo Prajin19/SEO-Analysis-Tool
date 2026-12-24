@@ -122,6 +122,13 @@ describe('fetchPage (local server, offline)', () => {
     });
   });
 
+  it('reports the status with NOT_HTML: a plain-text 404 is still a missing page', async () => {
+    await expect(fetchPage(client, `${base}/nowhere`)).rejects.toMatchObject({
+      code: 'NOT_HTML',
+      details: { status: 404 },
+    });
+  });
+
   it('enforces the 2 MB page limit (BODY_TOO_LARGE from safeHttp)', async () => {
     await expect(fetchPage(client, `${base}/huge`)).rejects.toMatchObject({
       code: 'BODY_TOO_LARGE',

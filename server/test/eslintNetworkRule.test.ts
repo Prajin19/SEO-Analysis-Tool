@@ -37,6 +37,12 @@ describe('ESLint network restriction', () => {
     );
   });
 
+  it('applies to the GitHub Action too', async () => {
+    expect(await ruleIds('export const f = fetch;', 'action/src/example.ts')).toContain(
+      'no-restricted-globals',
+    );
+  });
+
   it('allows safeHttp itself to use undici', async () => {
     const ids = await ruleIds(
       "import { request } from 'undici';\nexport const r = request;",

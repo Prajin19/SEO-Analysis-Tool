@@ -13,6 +13,7 @@ Setup, configuration, the API, security and background jobs in detail. For the o
 - [Reports](#reports)
 - [Rank tracking](#rank-tracking)
 - [Scanning a page from the command line](#scanning-a-page-from-the-command-line)
+- [Checking pull requests](PULL_REQUEST_CHECK.md)
 
 ## Quick start with Docker Compose
 
@@ -188,6 +189,7 @@ together (see "Rank tracking").
 | `npm run scan -w server -- <url>` | Scan one page and print JSON                        |
 | `npm run dev -w client`           | Run the web app on http://localhost:5173            |
 | `npm run build -w client`         | Type-check and build the web app into `client/dist` |
+| `npm run build -w action`         | Package the GitHub Action into `action/dist`        |
 | `docker compose up --build`       | Run the whole app at http://localhost:8080          |
 
 ## Running the API

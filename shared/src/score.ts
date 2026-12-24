@@ -1,7 +1,9 @@
 import {
   evaluateScan,
+  isProblem,
   SCAN_CHECK_SECTIONS,
   type CheckStatus,
+  type ProblemId,
   type ScanCheckSection,
   type ScanChecks,
 } from './checks.js';
@@ -82,6 +84,7 @@ export function scoreChecks(checks: ScanChecks): ScanScore {
 
 export interface FixItem {
   section: ScanCheckSection;
+  id: ProblemId;
   level: 'warn' | 'fail';
   /** What is wrong. */
   message: string;
@@ -104,9 +107,10 @@ export function fixList(checks: ScanChecks): FixItem[] {
   const items: FixItem[] = [];
   for (const section of SCAN_CHECK_SECTIONS) {
     for (const finding of checks[section].findings) {
-      if (finding.level !== 'warn' && finding.level !== 'fail') continue;
+      if (!isProblem(finding)) continue;
       items.push({
         section,
+        id: finding.id,
         level: finding.level,
         message: finding.message,
         fix: finding.fix ?? 'See the details for this section.',

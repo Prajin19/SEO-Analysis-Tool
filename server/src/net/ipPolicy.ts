@@ -27,7 +27,17 @@ import ipaddr from 'ipaddr.js';
  * isn't a valid IP returns false (fail closed).
  */
 export function isPublicAddress(ip: string): boolean {
-  if (!ipaddr.isValid(ip)) return false;
+  return rangeOf(ip) === 'unicast';
+}
+
+/** This machine itself (127/8, ::1), and nothing else on its network. */
+export function isLoopbackAddress(ip: string): boolean {
+  return rangeOf(ip) === 'loopback';
+}
+
+/** The kind of address, judging an embedded IPv4 address as itself; null if it isn't a valid IP. */
+function rangeOf(ip: string): string | null {
+  if (!ipaddr.isValid(ip)) return null;
 
   let address = ipaddr.parse(ip);
   if (address.kind() === 'ipv6') {
@@ -35,7 +45,7 @@ export function isPublicAddress(ip: string): boolean {
     if (v6.isIPv4MappedAddress()) address = v6.toIPv4Address();
     else if (isWellKnownNat64(v6)) address = embeddedIPv4(v6);
   }
-  return address.range() === 'unicast';
+  return address.range();
 }
 
 /** True for 64:ff9b::/96 exactly (not the local-use 64:ff9b:1::/48, which stays refused). */

@@ -9,7 +9,8 @@
   "workspaces": [
     "shared",
     "server",
-    "client"
+    "client",
+    "action"
   ],
   "scripts": {
     "lint": "eslint .",

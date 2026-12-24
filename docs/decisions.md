@@ -842,3 +842,39 @@ read; their row says why. The keyword must appear in the same words (ignoring ca
 - A paid SEO data service, which also knows about links: a better answer, but a monthly cost.
 - Running a full scan of each page: it tests up to 25 links per page, on sites that aren't ours.
 - The `robots-parser` package: the rules needed fit in one file, and its input comes from strangers.
+
+## 033: The pull request check compares with the live site and only blames the change
+
+**Decision:** A GitHub Action scans the preview and the live version of up to five pages, and keeps one
+comment on the pull request with what is new, worse, better and fixed.
+
+- **A comparison, not a score alone.** "Your page scores 70" doesn't say whether this change did it. The
+  same checks and score as in the app run on both versions, and only the differences are listed.
+- **Problems have fixed names.** "2 images have no alt text" and "4 images have no alt text" are the same
+  problem getting worse. Comparing the sentences would report one fixed and one new problem.
+- **A preview isn't the live site.** It has another address, often a `noindex` header, and another speed.
+  The preview's scan is corrected for these before it is scored, because a check that cries wolf is soon
+  ignored. What stays unclear is listed as "not sure".
+- **It warns by default.** Blocking a merge is a choice for each team to make.
+- **One request policy with a wider setting.** The action uses the app's `safeHttp`, so there is a single
+  place that decides what may be reached. Only the action can allow its own machine, never the app.
+- **`pull_request`, not `pull_request_target`.** The second one may comment on pull requests from forks,
+  but it is dangerous in a workflow that builds their code. Those get the summary page instead.
+- **The comment must be ours.** Anyone can copy the hidden marker, so the author is checked as well.
+  Failing to comment never fails the check.
+- **Packaged into one committed file.** GitHub installs nothing for an action. A test rebuilds the file
+  and compares, so it can't fall behind the code. It isn't minified, so it can be read.
+
+**Costs we accept:** a generated file of about 3 MB in the repository. Pages built with JavaScript look
+nearly empty, this project's own web app included. The scoring rules now have two users, so a change to
+them affects the app and the action.
+
+**Alternatives considered:**
+
+- An endpoint in the hosted app that the action calls: every user would need an account, and the free
+  server would do everyone's scans.
+- A Docker action: no packaged file, but every run would first build or download an image.
+- Installing dependencies while it runs: slower, and what runs could differ from what was tested.
+- GitHub's own library (Octokit): four simple requests don't need another dependency.
+- Lighthouse CI: measures speed well, but needs a browser and repeated runs, and doesn't check links.
+- A repository of its own: tidier for users, but the scanner would have to be published or copied.

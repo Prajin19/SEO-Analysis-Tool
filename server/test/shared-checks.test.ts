@@ -1,6 +1,7 @@
 import {
   evaluateScan,
   fixList,
+  PROBLEM_IDS,
   scoreBand,
   scoreScan,
   SECTION_WEIGHTS,
@@ -260,6 +261,7 @@ function problemPages(): ScanResult[] {
   add((p) => (p.title = { text: 'x'.repeat(80), length: 80, count: 1 }));
   add((p) => (p.metaDescription = { text: null, length: 0, count: 0 }));
   add((p) => (p.metaDescription = { text: 'short', length: 5, count: 2 }));
+  add((p) => (p.metaDescription = { text: 'x'.repeat(200), length: 200, count: 1 }));
   add((p) => {
     p.headings = { ...p.headings, h1Count: 0, skips: [{ from: 2, to: 4 }], emptyCount: 1 };
   });
@@ -303,6 +305,16 @@ describe('fix advice', () => {
       }
     }
     expect(issues).toBeGreaterThanOrEqual(22);
+  });
+
+  it('every problem has its own name, at most once per page', () => {
+    const seen = new Set<string>();
+    for (const page of problemPages()) {
+      const ids = fixList(evaluateScan(page)).map(({ id }) => id);
+      expect(new Set(ids).size).toBe(ids.length);
+      ids.forEach((id) => seen.add(id));
+    }
+    expect([...seen].sort()).toEqual([...PROBLEM_IDS].sort());
   });
 
   it('length advice depends on whether the text is too short or too long', () => {
@@ -361,7 +373,7 @@ describe('scoreScan', () => {
     page.title = { text: null, length: 0, count: 0 };
     page.headings = { ...page.headings, h1Count: 0 };
     page.canonical = { ...page.canonical, count: 1, resolved: null };
-    page.linkChecks = problemPages()[11]!.linkChecks;
+    page.linkChecks = problemPages().find((p) => p.linkChecks.broken.length > 0)!.linkChecks;
     page.fetchPerf = { ...page.fetchPerf, status: 500 };
     page.document = { ...page.document, robots: { ...page.document.robots, noindex: true } };
     page.metaDescription = { text: null, length: 0, count: 0 };

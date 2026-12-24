@@ -103,6 +103,33 @@ describe('createGuardedLookup', () => {
   });
 });
 
+describe('safeHttp: headers chosen by address', () => {
+  it('chooses them anew after every redirect', async () => {
+    const secrets: Record<string, unknown> = {};
+    const other = await startTestServer({
+      '/end': (req, res) => {
+        secrets.other = req.headers['x-secret'];
+        res.writeHead(200).end();
+      },
+    });
+    const site = await startTestServer({
+      '/start': (req, res) => {
+        secrets.site = req.headers['x-secret'];
+        res.writeHead(302, { Location: `http://127.0.0.1:${other.port}/end` }).end();
+      },
+    });
+    const origin = `http://127.0.0.1:${site.port}`;
+    const client = createSafeHttp({
+      isAllowedAddress: (ip) => ip === '127.0.0.1',
+      allowedPorts: [site.port, other.port],
+      headersFor: (url) => (url.origin === origin ? { 'x-secret': 'hunter2' } : undefined),
+    });
+    await client.request(`${origin}/start`, LIMITS);
+    expect(secrets).toEqual({ site: 'hunter2', other: undefined });
+    await Promise.all([client.close(), site.close(), other.close()]);
+  });
+});
+
 describe('safeHttp against a local server (test policy allows only 127.0.0.1 and its port)', () => {
   let server: TestServer;
   let client: SafeHttpClient;

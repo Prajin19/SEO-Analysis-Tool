@@ -57,6 +57,11 @@ export interface SafeHttpOptions {
   allowedPorts?: readonly number[];
   /** DNS resolution. Default: the system resolver. Tests inject a stub. */
   resolveAll?: ResolveAll;
+  /**
+   * Extra headers for an address. Asked again for every redirect, so a password can be limited to
+   * one site: the per-request `headers` go along to wherever a redirect leads.
+   */
+  headersFor?: (url: URL) => Readonly<Record<string, string>> | undefined;
 }
 
 /** Per-request settings. */
@@ -146,7 +151,7 @@ export function createSafeHttp(options: SafeHttpOptions = {}): SafeHttpClient {
         const hopStartedAt = performance.now();
         const response = await request(url, {
           method,
-          headers: { 'user-agent': USER_AGENT, ...opts.headers },
+          headers: { 'user-agent': USER_AGENT, ...opts.headers, ...options.headersFor?.(url) },
           dispatcher: agent,
           signal,
         });

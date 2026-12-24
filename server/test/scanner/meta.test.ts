@@ -66,6 +66,7 @@ describe('analyzeDocument', () => {
         nofollow: false,
         directives: [],
         sources: [],
+        noindexSources: [],
       });
     });
 
@@ -76,6 +77,7 @@ describe('analyzeDocument', () => {
         nofollow: false,
         directives: ['noindex', 'follow'],
         sources: ['meta'],
+        noindexSources: ['meta'],
       });
     });
 
@@ -105,6 +107,18 @@ describe('analyzeDocument', () => {
         nofollow: false,
         directives: ['noindex', 'max-snippet:-1'],
         sources: ['x-robots-tag'],
+        noindexSources: ['x-robots-tag'],
+      });
+    });
+
+    it('tells a header’s noindex from a tag that allows indexing', () => {
+      const html = page('', '<meta name="robots" content="index, follow">');
+      expect(
+        analyzeDocument(ctx(html, undefined, { 'x-robots-tag': 'noindex' })).robots,
+      ).toMatchObject({
+        noindex: true,
+        sources: ['meta', 'x-robots-tag'],
+        noindexSources: ['x-robots-tag'],
       });
     });
 
@@ -125,6 +139,7 @@ describe('analyzeDocument', () => {
         nofollow: true,
         directives: ['noindex', 'nofollow'],
         sources: ['meta', 'x-robots-tag'],
+        noindexSources: ['meta', 'x-robots-tag'],
       });
     });
   });

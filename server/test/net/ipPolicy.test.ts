@@ -1,5 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { isPublicAddress } from '../../src/net/ipPolicy.js';
+import { isLoopbackAddress, isPublicAddress } from '../../src/net/ipPolicy.js';
+
+describe('isLoopbackAddress', () => {
+  it.each(['127.0.0.1', '127.8.8.8', '::1', '::ffff:127.0.0.1'])('accepts %s', (ip) => {
+    expect(isLoopbackAddress(ip)).toBe(true);
+  });
+
+  it.each(['8.8.8.8', '10.0.0.1', '192.168.1.1', '169.254.169.254', '0.0.0.0', '::', 'localhost'])(
+    'refuses %s',
+    (ip) => {
+      expect(isLoopbackAddress(ip)).toBe(false);
+    },
+  );
+});
 
 describe('isPublicAddress', () => {
   it.each([

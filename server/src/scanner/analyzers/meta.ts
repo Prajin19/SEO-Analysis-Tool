@@ -57,13 +57,19 @@ function analyzeRobots({ $, headers }: AnalyzerContext): RobotsMetrics {
   if (metaDirectives.length > 0) sources.push('meta');
   if (headerDirectives.length > 0) sources.push('x-robots-tag');
 
+  const saysNoindex = (list: string[]) => list.includes('noindex') || list.includes('none');
+  const noindexSources: RobotsMetrics['sources'] = [];
+  if (saysNoindex(metaDirectives)) noindexSources.push('meta');
+  if (saysNoindex(headerDirectives)) noindexSources.push('x-robots-tag');
+
   return {
-    noindex: directives.includes('noindex') || directives.includes('none'),
+    noindex: noindexSources.length > 0,
     nofollow: directives.includes('nofollow') || directives.includes('none'),
     directives: directives
       .slice(0, EXTRACTION_LIMITS.maxRobotsDirectives)
       .map((d) => truncateCodePoints(d, EXTRACTION_LIMITS.maxTextLength)),
     sources,
+    noindexSources,
   };
 }
 
