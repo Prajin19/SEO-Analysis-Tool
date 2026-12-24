@@ -88,8 +88,13 @@ export interface ScanRepository {
   markFailed(owner: Owner, id: ObjectId, error: ScanError): Promise<boolean>;
   findById(owner: Owner, id: ObjectId): Promise<ScanDocument | null>;
   list(owner: Owner, options: ListOptions): Promise<ScanPage>;
-  /** The owner's newest completed scans with their results, optionally only since `from`. */
-  listCompleted(owner: Owner, options: { limit: number; from?: Date }): Promise<CompletedScan[]>;
+  /** The owner's newest completed scans with their results, optionally since `from` or of one `url`. */
+  listCompleted(
+    owner: Owner,
+    options: { limit: number; from?: Date; url?: string },
+  ): Promise<CompletedScan[]>;
+  /** Whether the owner has a completed scan of exactly this address since `since`. */
+  hasCompletedSince(owner: Owner, url: string, since: Date): Promise<boolean>;
   /**
    * SYSTEM TASK, not owner-scoped: marks every scan still `running`, for every user, as
    * failed. Used only by interrupted-scan cleanup. Returns how many changed.
@@ -194,19 +199,28 @@ export function createScanRepository(
       return { items, nextCursor: hasMore ? (items.at(-1)?._id ?? null) : null };
     },
 
-    listCompleted: (owner, { limit, from }) =>
+    listCompleted: (owner, { limit, from, url }) =>
       scans
         .find<CompletedScan>(
           {
             ...ownerFilter(owner),
             scanStatus: 'completed',
             ...(from ? { completedAt: { $gte: from } } : {}),
+            ...(url === undefined ? {} : { url }),
           },
           { projection: { report: 0 } },
         )
         .sort({ _id: -1 })
         .limit(limit)
         .toArray(),
+
+    async hasCompletedSince(owner, url, since) {
+      const found = await scans.findOne(
+        { ...ownerFilter(owner), url, scanStatus: 'completed', completedAt: { $gte: since } },
+        { projection: { _id: 1 } },
+      );
+      return found !== null;
+    },
 
     async failAllRunningScans(error, startedBefore) {
       const { modifiedCount } = await scans.updateMany(

@@ -61,7 +61,11 @@ export interface RankingRepository {
     keywordId: ObjectId,
     options?: ListSnapshotsOptions,
   ): Promise<RankingSnapshotDocument[]>;
+  /** Only the positions of several of the owner's keywords, checked at or after `from`. */
+  listPositions(owner: Owner, keywordIds: ObjectId[], from: Date): Promise<PositionRow[]>;
 }
+
+export type PositionRow = Pick<RankingSnapshotDocument, 'keywordId' | 'checkedAt' | 'position'>;
 
 /** Most snapshots returned by one history read (90 days at 4 checks a day is 360). */
 export const RANKING_LIST_MAX = RANKING_HISTORY_MAX;
@@ -105,5 +109,13 @@ export function createRankingRepository(
       }
       return rankings.find(filter).sort({ checkedAt: -1, _id: -1 }).limit(limit).toArray();
     },
+
+    listPositions: (owner, keywordIds, from) =>
+      rankings
+        .find<PositionRow>(
+          { userId: owner.userId, keywordId: { $in: keywordIds }, checkedAt: { $gte: from } },
+          { projection: { _id: 0, keywordId: 1, checkedAt: 1, position: 1 } },
+        )
+        .toArray(),
   };
 }

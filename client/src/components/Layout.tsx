@@ -1,6 +1,6 @@
 import { useMutation } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
-import { NavLink, Outlet, useLocation } from 'react-router';
+import { Link, NavLink, Outlet, useLocation } from 'react-router';
 import { authApi } from '../api/endpoints';
 import { useAuth } from '../auth/AuthProvider';
 import { FormError } from './States';
@@ -10,6 +10,7 @@ const NAV = [
   { to: '/scans/new', label: 'New scan', end: true },
   { to: '/scans', label: 'Scan history', end: true },
   { to: '/keywords', label: 'Keywords', end: false },
+  { to: '/changes', label: 'Changes', end: true },
 ];
 
 /**
@@ -90,6 +91,9 @@ export function AuthLayout() {
       <div className="auth-card">
         <p className="app-header__brand">SEO Analyzer</p>
         <Outlet />
+        <p>
+          Just looking? <Link to="/demo">See the demo</Link>, no account needed.
+        </p>
       </div>
     </main>
   );

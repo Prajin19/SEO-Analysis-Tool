@@ -39,7 +39,7 @@ export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): voi
 }
 
 export interface RequestOptions<T> {
-  method?: 'GET' | 'POST' | 'DELETE';
+  method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
   /** Sent as JSON. Leave undefined for body-less requests (GET, DELETE, logout). */
   body?: unknown;
   query?: Record<string, string | undefined>;

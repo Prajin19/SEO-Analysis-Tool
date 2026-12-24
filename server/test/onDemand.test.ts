@@ -93,6 +93,7 @@ describe.skipIf(!TEST_REDIS_URL)(
           backoffMs: 50,
           workerOptions: { limiter: { max: 10, duration: 100 } },
         },
+        pageScanKeyPrefix: `${prefix}-page`,
         log: () => {},
         logError: () => {},
       });
@@ -178,6 +179,38 @@ describe.skipIf(!TEST_REDIS_URL)(
       expect(first.search.mock.calls.length + second.search.mock.calls.length).toBe(1);
       const scan = await mongo.db.collection(SCANS_COLLECTION).findOne({ _id: insertedId });
       expect(scan?.reportStatus).toBe('completed');
+    });
+
+    it('scans a linked page in the background, then once a day, never asking the AI', async () => {
+      const [first, second] = await Promise.all([start(), start()]);
+      const keywords = mongo.db.collection(KEYWORDS_COLLECTION);
+      const keyword = await keywords.findOne({ userId: user.user._id });
+      const pageUrl = 'https://example.com/watched';
+      const linked = await request(first.app)
+        .put(`/api/keywords/${keyword!._id.toHexString()}/page`)
+        .set('Origin', TEST_ORIGIN)
+        .set('Cookie', user.cookie)
+        .send({ url: pageUrl });
+      expect(linked.status).toBe(200);
+      await Promise.all(first.background);
+
+      const scans = mongo.db.collection(SCANS_COLLECTION);
+      const found = () => scans.find({ url: pageUrl }).toArray();
+      expect(await found()).toMatchObject([{ scanStatus: 'completed', reportStatus: null }]);
+
+      const auth = `Bearer ${CRON_SECRET}`;
+      await daily(first, auth); // already scanned today
+      expect(await found()).toHaveLength(1);
+
+      await scans.updateMany({ url: pageUrl }, { $set: { completedAt: new Date(0) } });
+      const redis = createRedis(TEST_REDIS_URL as string);
+      await connectRedis(redis);
+      const old = await redis.keys(`${prefix}-page*`); // as if today's jobs never ran
+      if (old.length > 0) await redis.del(...old);
+      await closeRedis(redis);
+      await Promise.all([daily(first, auth), daily(second, auth)]);
+      expect(await found()).toHaveLength(2);
+      expect(first.generateJson).not.toHaveBeenCalled();
     });
 
     it.each([[undefined], ['Bearer wrong'], [CRON_SECRET], ['Bearer ']])(

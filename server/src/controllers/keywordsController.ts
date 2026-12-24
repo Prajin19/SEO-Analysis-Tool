@@ -2,6 +2,7 @@ import {
   CreateKeywordRequestSchema,
   KeywordListResponseSchema,
   KeywordSchema,
+  LinkPageRequestSchema,
   RankingHistoryQuerySchema,
   RankingListResponseSchema,
   type Keyword,
@@ -27,11 +28,12 @@ export interface KeywordsController {
   create: RequestHandler;
   list: RequestHandler;
   remove: RequestHandler;
+  setPage: RequestHandler;
   rankings: RequestHandler;
 }
 
 /** A malformed id is treated like an unknown one (404), as for scans. */
-function keywordId(value: unknown) {
+export function keywordId(value: unknown) {
   const id = parseObjectId(String(value));
   if (!id) throw new AppError('NOT_FOUND', 'Keyword not found');
   return id;
@@ -58,6 +60,14 @@ export function createKeywordsController(service: KeywordService): KeywordsContr
       res.status(204).end();
     },
 
+    /** PUT /api/keywords/:id/page { url } → 200 with the keyword; url null stops watching. */
+    async setPage(req, res) {
+      const id = keywordId(req.params.id);
+      const { url } = parseRequest(LinkPageRequestSchema, req.body);
+      const keyword = await service.setPage(authenticatedOwner(res), id, url);
+      sendJson(res, 200, KeywordSchema, toKeyword(keyword));
+    },
+
     /** GET /api/keywords/:id/rankings?from=&to= → newest first (both bounds inclusive). */
     async rankings(req, res) {
       const id = keywordId(req.params.id);
@@ -82,6 +92,7 @@ function toKeyword(doc: KeywordDocument): Keyword {
     nextCheckAt: doc.nextCheckAt.toISOString(),
     lastCheckedAt: doc.lastCheckedAt?.toISOString() ?? null,
     lastPosition: doc.lastPosition,
+    pageUrl: doc.pageUrl ?? null,
   };
 }
 

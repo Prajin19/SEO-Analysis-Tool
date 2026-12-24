@@ -1,5 +1,6 @@
+import { UPDATES_CHECKED_ON, UPDATES_SOURCE_URL } from '@seo/shared';
 import { formatDay } from '../../lib/format';
-import { UPDATES_CHECKED_ON, UPDATES_SOURCE_URL, type UpdateMarker } from './algorithmUpdates';
+import type { UpdateMarker } from './algorithmUpdates';
 
 /** The key to the chart's numbered update markers, with a switch to hide them. */
 export function UpdateList({

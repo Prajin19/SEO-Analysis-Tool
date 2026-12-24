@@ -73,6 +73,7 @@ describe('keywordRepository (in-memory MongoDB)', () => {
         country: 'us',
         slot: 0,
         active: true,
+        pageUrl: null,
         createdAt: CREATED,
         nextCheckAt: CREATED,
         lastCheckedAt: null,

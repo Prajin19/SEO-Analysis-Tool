@@ -1,12 +1,8 @@
-import type { RankingSnapshot } from '@seo/shared';
+import { ALGORITHM_UPDATES, UPDATES_CHECKED_ON, type RankingSnapshot } from '@seo/shared';
 import { screen, within } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { describe, expect, it } from 'vitest';
-import {
-  ALGORITHM_UPDATES,
-  UPDATES_CHECKED_ON,
-  updateMarkers,
-} from '../src/features/keywords/algorithmUpdates';
+import { updateMarkers } from '../src/features/keywords/algorithmUpdates';
 import { formatDay } from '../src/lib/format';
 import { keyword } from './fixtures';
 import { API, server } from './msw';

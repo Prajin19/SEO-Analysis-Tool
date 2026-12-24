@@ -359,13 +359,14 @@ describe('startServer / stop (in-memory MongoDB)', () => {
   });
 
   describe('rank tracking (Redis, queue, worker, scheduler)', () => {
+    const keyPrefixBase = `seo-test-${new ObjectId().toHexString()}`;
     const ranking = (overrides: Partial<RankingOptions> = {}): RankingOptions => ({
       redisUrl: TEST_REDIS_URL ?? 'redis://127.0.0.1:6379',
       serperApiKey: 'test-serper-key-1234567890abcdef',
       intervalHours: 6,
       dailyCap: 50,
       createSerper: () => ({ search: vi.fn() }),
-      keyPrefix: `seo-test-${new ObjectId().toHexString()}`,
+      keyPrefix: `${keyPrefixBase}-${new ObjectId().toHexString()}`,
       ...overrides,
     });
 
@@ -411,6 +412,13 @@ describe('startServer / stop (in-memory MongoDB)', () => {
         }
 
         beforeAll(() => assertLocalRedisUrl(TEST_REDIS_URL as string));
+        afterAll(async () => {
+          const redis = createRedis(TEST_REDIS_URL as string);
+          await connectRedis(redis);
+          const keys = await redis.keys(`${keyPrefixBase}*`); // the page-scan queue's keys
+          if (keys.length > 0) await redis.del(...keys);
+          await closeRedis(redis);
+        });
 
         // Both tests connect through a proxy that watches exactly the server's own Redis
         // connections (a global count would also see other test files' connections).
@@ -464,6 +472,46 @@ describe('startServer / stop (in-memory MongoDB)', () => {
               expect(data.slotStart).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}$/);
               expect(jobs[0]?.id).toBe(`rank-${id}-${data.slotStart}`); // the deterministic id
             });
+          } finally {
+            await server.stop();
+          }
+        });
+
+        it('scans a page as soon as it is linked, without asking for a report', async () => {
+          const { server, api, log } = await start({
+            ranking: ranking({ workerOptions: { autorun: false } }),
+            reports: {
+              redisUrl: TEST_REDIS_URL as string,
+              gemini: null,
+              dailyCap: 1,
+              keyPrefix: `${keyPrefixBase}-r`,
+            },
+          });
+          try {
+            const send = (method: string, path: string, body: object) =>
+              fetch(`${api}/api/keywords${path}`, {
+                method,
+                headers: {
+                  'content-type': 'application/json',
+                  cookie: user.cookie,
+                  origin: TEST_ORIGIN,
+                },
+                body: JSON.stringify(body),
+              });
+            const created = await send('POST', '', { term: 'watched', targetDomain: 'site.test' });
+            const { id } = (await created.json()) as { id: string };
+            const linked = await send('PUT', `/${id}/page`, { url: `${base}/page` });
+            expect(linked.status).toBe(200);
+            await vi.waitFor(async () => {
+              expect(
+                await scans()
+                  .find({ url: `${base}/page` })
+                  .toArray(),
+              ).toMatchObject([
+                { scanStatus: 'completed', reportStatus: null, userId: user.user._id },
+              ]);
+            }, UNTIL_STARTED);
+            expect(log).toHaveBeenCalledWith('Daily page scans started (0 linked page(s))');
           } finally {
             await server.stop();
           }

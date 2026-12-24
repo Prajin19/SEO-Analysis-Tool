@@ -16,8 +16,10 @@ import { createScanRepository } from './models/scanRepository.js';
 import { createSafeHttp, type SafeHttpClient } from './net/safeHttp.js';
 import { connectRanking, type ConnectedRanking, type RankingOptions } from './queue/ranking.js';
 import { closeRedis, connectRedis, createRedis } from './queue/redis.js';
+import { connectPageScans, type ConnectedPageScans } from './queue/pageScans.js';
 import { connectReports, type ConnectedReports, type ReportOptions } from './queue/reports.js';
 import { markInterruptedScans } from './services/interruptedScanCleanup.js';
+import { createScanService } from './services/scanService.js';
 
 /**
  * The same API as `server.ts`, for a host that only runs while a request is being handled and may
@@ -26,8 +28,8 @@ import { markInterruptedScans } from './services/interruptedScanCleanup.js';
  * - **Workers run on demand.** Creating a scan or a keyword queues its job as usual, then runs the
  *   queue's worker until the queue is empty. `keepAlive` asks the host to stay up for that after
  *   the response has been sent.
- * - **A daily call replaces the timer.** `/api/cron/daily` queues due rank checks and any report
- *   left open, and runs them.
+ * - **A daily call replaces the timers.** `/api/cron/daily` queues due rank checks, the linked
+ *   pages' daily scans and any report left open, and runs them.
  * - **Nothing assumes it is alone.** Rate limits are counted in Redis, and only scans too old to
  *   still be running are marked interrupted.
  */
@@ -57,6 +59,8 @@ export interface OnDemandOptions {
   scan?: AppDeps['scan'];
   /** Prefix for the rate-limit keys (the queues have their own `keyPrefix`). */
   limitPrefix?: string;
+  /** Prefix for the page-scan queue's keys. */
+  pageScanKeyPrefix?: string;
 }
 
 export interface OnDemandServer {
@@ -77,10 +81,12 @@ export async function connectOnDemand(options: OnDemandOptions): Promise<OnDeman
   let mongo: MongoConnection | undefined;
   let ranking: ConnectedRanking | undefined;
   let reports: ConnectedReports | undefined;
+  let pageScans: ConnectedPageScans | undefined;
   let http: SafeHttpClient | undefined;
   const limitRedis: Redis = createRedis(options.ranking.redisUrl, { logError });
 
   async function closeAll(): Promise<void> {
+    await pageScans?.close();
     await reports?.close();
     await ranking?.close();
     await closeRedis(limitRedis);
@@ -109,6 +115,21 @@ export async function connectOnDemand(options: OnDemandOptions): Promise<OnDeman
     const openReports = await connectReports({ db, options: options.reports, log, logError });
     reports = openReports;
     http = createHttp();
+    // The same scan as POST /api/scans, but without a report: no AI call for a daily check.
+    const { createScan } = createScanService({
+      repo: createScanRepository(db),
+      http,
+      scan: options.scan,
+      logError,
+    });
+    const openPageScans = await connectPageScans({
+      db,
+      options: { redisUrl: options.ranking.redisUrl, keyPrefix: options.pageScanKeyPrefix },
+      createScan,
+      log,
+      logError,
+    });
+    pageScans = openPageScans;
 
     const background = new Set<Promise<void>>();
     /** Runs a queue in the background; its errors are logged, and its jobs stay in Redis. */
@@ -142,13 +163,18 @@ export async function connectOnDemand(options: OnDemandOptions): Promise<OnDeman
         await openReports.enqueue(scanId);
         runInBackground('report', openReports.drain);
       },
+      async enqueuePageScan(owner, url) {
+        await openPageScans.enqueue(owner, url);
+        runInBackground('page-scan', openPageScans.drain);
+      },
       cron: {
         secret: options.cronSecret,
         async runDaily() {
           const due = await openRanking.tick();
           const open = await openReports.requeueOpen();
-          log(`Daily run: ${due} keyword(s) due, ${open} open report(s)`);
-          await Promise.all([openRanking.drain(), openReports.drain()]);
+          const pages = await openPageScans.tick();
+          log(`Daily run: ${due} keyword(s) due, ${open} open report(s), ${pages} linked page(s)`);
+          await Promise.all([openRanking.drain(), openReports.drain(), openPageScans.drain()]);
         },
       },
     });

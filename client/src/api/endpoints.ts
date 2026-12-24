@@ -1,11 +1,13 @@
 import {
   AuthResponseSchema,
+  ChangeListResponseSchema,
   KeywordListResponseSchema,
   KeywordSchema,
   RankingListResponseSchema,
   ScanListResponseSchema,
   ScanSchema,
   ScanTrendsResponseSchema,
+  type ChangeListResponse,
   type CreateKeywordRequest,
   type Keyword,
   type LoginRequest,
@@ -29,6 +31,7 @@ export const queryKeys = {
   scans: (hostname?: string) => ['scans', hostname ?? ''] as const,
   scan: (id: string) => ['scan', id] as const,
   keywords: ['keywords'] as const,
+  changes: (id: string) => ['changes', id] as const,
   rankings: (id: string, from?: string, to?: string) =>
     ['rankings', id, from ?? '', to ?? ''] as const,
 };
@@ -105,6 +108,18 @@ export const keywordsApi = {
     request('/keywords', { method: 'POST', body: keyword, schema: KeywordSchema }),
 
   remove: (id: string) => request(`/keywords/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  /** Sets the page to scan daily; null stops it. */
+  setPage: (id: string, url: string | null): Promise<Keyword> =>
+    request(`/keywords/${encodeURIComponent(id)}/page`, {
+      method: 'PUT',
+      body: { url },
+      schema: KeywordSchema,
+    }),
+
+  /** The changes to the watched page, each with a verdict, newest first. */
+  changes: (id: string): Promise<ChangeListResponse> =>
+    request(`/keywords/${encodeURIComponent(id)}/changes`, { schema: ChangeListResponseSchema }),
 
   /** `from` / `to`: ISO 8601 date-times with a timezone (both inclusive). Newest first. */
   rankings: async (

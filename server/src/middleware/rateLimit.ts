@@ -76,11 +76,12 @@ export function createAuthRateLimit(
 }
 
 /**
- * Creation limiter (per logged-in user), used for scans and, with its own counter, keywords.
+ * Creation limiter (per logged-in user), used for scans, keywords and linking pages (which starts a
+ * scan), each with its own counter.
  * Must be mounted after requireAuth.
  */
 export function createCreationRateLimit(
-  name: 'scans' | 'keywords',
+  name: 'scans' | 'keywords' | 'pages',
   config: RateLimitConfig,
   store?: RateLimitStore,
 ): RequestHandler {

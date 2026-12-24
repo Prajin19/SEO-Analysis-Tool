@@ -1,5 +1,6 @@
 import {
   ApiErrorSchema,
+  ChangeListResponseSchema,
   KeywordListResponseSchema,
   KeywordSchema,
   MAX_KEYWORD_TERM_LENGTH,
@@ -10,9 +11,14 @@ import { ObjectId } from 'mongodb';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, type AppDeps } from '../../src/app.js';
-import { ensureRankIndexes, KEYWORDS_COLLECTION, RANKINGS_COLLECTION } from '../../src/db/mongo.js';
+import {
+  ensureRankIndexes,
+  KEYWORDS_COLLECTION,
+  RANKINGS_COLLECTION,
+  SCANS_COLLECTION,
+} from '../../src/db/mongo.js';
 import { createSafeHttp } from '../../src/net/safeHttp.js';
-import type { EnqueueRankCheck } from '../../src/services/keywordService.js';
+import type { EnqueuePageScan, EnqueueRankCheck } from '../../src/services/keywordService.js';
 import {
   createTestUser,
   NO_RATE_LIMITS,
@@ -25,6 +31,7 @@ import {
   startMemoryMongo,
   type MemoryMongo,
 } from '../helpers/memoryMongo.js';
+import { perfectResult } from '../helpers/scanResult.js';
 
 const KEYWORD = { term: 'best running shoes', targetDomain: 'example.com', country: 'gb' };
 /** The only fields a keyword response may have (no lease, owner, slot or lastRunId). */
@@ -36,6 +43,7 @@ const PUBLIC_KEYWORD_FIELDS = [
   'lastCheckedAt',
   'lastPosition',
   'nextCheckAt',
+  'pageUrl',
   'targetDomain',
   'term',
 ];
@@ -46,6 +54,7 @@ describe('/api/keywords (in-memory MongoDB)', () => {
   let bob: TestUser;
   const logError = vi.fn();
   const enqueueRankCheck = vi.fn<EnqueueRankCheck>(async () => {});
+  const enqueuePageScan = vi.fn<EnqueuePageScan>(async () => {});
   const unusedHttp = createSafeHttp(); // keyword routes make no outbound requests
 
   const appWith = (overrides: Partial<AppDeps> = {}): Express =>
@@ -57,6 +66,7 @@ describe('/api/keywords (in-memory MongoDB)', () => {
       rateLimits: NO_RATE_LIMITS,
       logError,
       enqueueRankCheck,
+      enqueuePageScan,
       ...overrides,
     });
   let app: Express;
@@ -67,6 +77,7 @@ describe('/api/keywords (in-memory MongoDB)', () => {
       get: (path: string) => agent.get(path).set('Cookie', user.cookie),
       post: (path: string) =>
         agent.post(path).set('Cookie', user.cookie).set('Origin', TEST_ORIGIN),
+      put: (path: string) => agent.put(path).set('Cookie', user.cookie).set('Origin', TEST_ORIGIN),
       delete: (path: string) =>
         agent.delete(path).set('Cookie', user.cookie).set('Origin', TEST_ORIGIN),
     };
@@ -102,6 +113,8 @@ describe('/api/keywords (in-memory MongoDB)', () => {
     logError.mockClear();
     enqueueRankCheck.mockReset();
     enqueueRankCheck.mockResolvedValue(undefined);
+    enqueuePageScan.mockReset();
+    enqueuePageScan.mockResolvedValue(undefined);
   });
 
   describe('authentication and CSRF', () => {
@@ -423,6 +436,150 @@ describe('/api/keywords (in-memory MongoDB)', () => {
 
     it('404 for a malformed id', async () => {
       expectError(await as(alice).get('/api/keywords/nope/rankings'), 404, 'NOT_FOUND');
+    });
+  });
+
+  describe('PUT /api/keywords/:id/page', () => {
+    const PAGE = 'https://example.com/shoes';
+    const link = (user: TestUser, id: string, url: unknown, target?: Express) =>
+      as(user, target).put(`/api/keywords/${id}/page`).send({ url });
+
+    it('links a page, scans it at once, and returns it with the keyword', async () => {
+      const keyword = await create(alice);
+      expect(keyword.pageUrl).toBeNull();
+
+      const res = await link(alice, keyword.id, PAGE);
+      expect(res.status).toBe(200);
+      expect(KeywordSchema.parse(res.body)).toEqual({ ...keyword, pageUrl: PAGE });
+      expect(enqueuePageScan).toHaveBeenCalledExactlyOnceWith({ userId: alice.user._id }, PAGE);
+
+      const list = await as(alice).get('/api/keywords');
+      expect(KeywordListResponseSchema.parse(list.body).items[0]?.pageUrl).toBe(PAGE);
+    });
+
+    it('stores one spelling of an address, without the #part', async () => {
+      const { id } = await create(alice);
+      const res = await link(alice, id, ' HTTPS://Example.com#top ');
+      expect(res.body).toMatchObject({ pageUrl: 'https://example.com/' });
+    });
+
+    it('unlinks with null and scans nothing', async () => {
+      const { id } = await create(alice);
+      await link(alice, id, PAGE);
+      enqueuePageScan.mockClear();
+      const res = await link(alice, id, null);
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({ pageUrl: null });
+      expect(enqueuePageScan).not.toHaveBeenCalled();
+    });
+
+    it('accepts the same hosts as the rank check: www and subdomains', async () => {
+      const { id } = await create(alice);
+      for (const url of ['https://www.example.com/', 'https://blog.example.com/']) {
+        expect((await link(alice, id, url)).status).toBe(200);
+      }
+    });
+
+    it.each([
+      ['a page on another site', 'https://other.com/'],
+      ['a look-alike host', 'https://notexample.com/'],
+      ['not a URL', 'shoes'],
+      ['another scheme', 'ftp://example.com/'],
+      ['a missing url', undefined],
+    ])('rejects %s', async (_name, url) => {
+      const { id } = await create(alice);
+      expectError(await link(alice, id, url), 400, 'VALIDATION_ERROR');
+      expect(enqueuePageScan).not.toHaveBeenCalled();
+    });
+
+    it('answers 404 for another user’s, an unknown or a malformed id', async () => {
+      const { id } = await create(alice);
+      for (const [user, target] of [
+        [bob, id],
+        [alice, new ObjectId().toHexString()],
+        [alice, 'nope'],
+      ] as const) {
+        expectError(await link(user, target, PAGE), 404, 'NOT_FOUND');
+      }
+      const list = await as(alice).get('/api/keywords');
+      expect(list.body).toMatchObject({ items: [{ pageUrl: null }] });
+    });
+
+    it('still links the page if the scan can’t be queued', async () => {
+      enqueuePageScan.mockRejectedValue(new Error('redis down'));
+      const { id } = await create(alice);
+      expect((await link(alice, id, PAGE)).status).toBe(200);
+      expect(logError).toHaveBeenCalledOnce();
+    });
+
+    it('is limited per user, because each new page starts a scan', async () => {
+      const { id } = await create(alice);
+      const limited = appWith({ rateLimits: { ...NO_RATE_LIMITS, scanCreations: 1 } });
+      expect((await link(alice, id, PAGE, limited)).status).toBe(200);
+      expectError(await link(alice, id, PAGE, limited), 429, 'RATE_LIMITED');
+    });
+
+    it('shows keywords stored before pages existed', async () => {
+      await create(alice);
+      await mongo.db.collection(KEYWORDS_COLLECTION).updateMany({}, { $unset: { pageUrl: '' } });
+      const list = await as(alice).get('/api/keywords');
+      expect(KeywordListResponseSchema.parse(list.body).items[0]?.pageUrl).toBeNull();
+    });
+  });
+
+  describe('GET /api/keywords/:id/changes', () => {
+    const PAGE = 'https://example.com/shoes';
+    const changes = (user: TestUser, id: string) => as(user).get(`/api/keywords/${id}/changes`);
+
+    it('returns what changed on the watched page, with a verdict', async () => {
+      const { id } = await create(alice);
+      await as(alice).put(`/api/keywords/${id}/page`).send({ url: PAGE });
+      // Scans 20 days apart: the verdict is the same whatever today's date is.
+      const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000);
+      const scan = (days: number, title: string) => {
+        const result = perfectResult();
+        result.title.text = title;
+        return {
+          userId: alice.user._id,
+          url: PAGE,
+          scanStatus: 'completed',
+          result,
+          completedAt: daysAgo(days),
+        };
+      };
+      const [old, edited] = [scan(30, 'Old'), scan(10, 'New')];
+      await mongo.db.collection(SCANS_COLLECTION).insertMany([old, edited]);
+
+      const res = await changes(alice, id);
+      expect(res.status).toBe(200);
+      expect(ChangeListResponseSchema.parse(res.body)).toEqual(res.body); // no extra fields
+      expect(res.body).toEqual({
+        pageUrl: PAGE,
+        firstScanAt: old.completedAt.toISOString(),
+        lastScanAt: edited.completedAt.toISOString(),
+        items: [
+          {
+            since: old.completedAt.toISOString(),
+            seenAt: edited.completedAt.toISOString(),
+            changes: [{ field: 'title', from: 'Old', to: 'New' }],
+            verdict: { kind: 'cant-tell', reason: 'change-date-unclear' },
+            otherKeywords: [],
+          },
+        ],
+      });
+    });
+
+    it('is empty for a keyword without a watched page', async () => {
+      const { id } = await create(alice);
+      const res = await changes(alice, id);
+      expect(res.body).toEqual({ pageUrl: null, firstScanAt: null, lastScanAt: null, items: [] });
+    });
+
+    it('needs a session, and answers 404 for another user’s or a malformed id', async () => {
+      const { id } = await create(alice);
+      expectError(await request(app).get(`/api/keywords/${id}/changes`), 401, 'UNAUTHENTICATED');
+      expectError(await changes(bob, id), 404, 'NOT_FOUND');
+      expectError(await changes(alice, 'nope'), 404, 'NOT_FOUND');
     });
   });
 });

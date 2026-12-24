@@ -6,6 +6,8 @@ import { keywordsApi, queryKeys } from '../api/endpoints';
 import { Field } from '../components/Field';
 import { EmptyState, ErrorState, FormError, LoadingState } from '../components/States';
 import { StatTile, StatTiles } from '../components/StatTile';
+import { ChangeMarkerList } from '../features/changes/ChangeMarkerList';
+import { changeMarkers } from '../features/changes/changeMarkers';
 import { updateMarkers } from '../features/keywords/algorithmUpdates';
 import { countryName } from '../features/keywords/countries';
 import { PeriodPicker } from '../features/keywords/PeriodPicker';
@@ -15,6 +17,7 @@ import { rankingCsv, rankingCsvName } from '../features/keywords/rankingCsv';
 import { RankingChart } from '../features/keywords/RankingChart';
 import { describeChange, historyStats } from '../features/keywords/rankStats';
 import { UpdateList } from '../features/keywords/UpdateList';
+import { WatchedPage } from '../features/keywords/WatchedPage';
 import { downloadCsv } from '../lib/csv';
 import { formatDate, formatDateTime, localDayRange } from '../lib/format';
 import { useDocumentTitle } from '../lib/useDocumentTitle';
@@ -41,6 +44,12 @@ export function KeywordDetailPage() {
   });
   const keyword = keywords.data?.find((k) => k.id === id);
   const markers = updateMarkers(rankings.data ?? []);
+  const changes = useQuery({
+    queryKey: queryKeys.changes(id),
+    queryFn: () => keywordsApi.changes(id),
+    enabled: Boolean(keyword?.pageUrl),
+  });
+  const edits = changeMarkers(changes.data?.items ?? [], rankings.data ?? []);
 
   function applyRange(event: FormEvent) {
     event.preventDefault();
@@ -142,7 +151,19 @@ export function KeywordDetailPage() {
                 </button>
               )}
             </div>
-            <RankingChart snapshots={rankings.data} updates={showUpdates ? markers : []} />
+            <RankingChart
+              snapshots={rankings.data}
+              updates={showUpdates ? markers : []}
+              changes={edits}
+            />
+            {changes.isError && (
+              <FormError error="The changes to the watched page couldn’t be loaded." />
+            )}
+            <ChangeMarkerList markers={edits}>
+              <p>
+                <Link to="/changes">See what changed</Link>
+              </p>
+            </ChangeMarkerList>
             <UpdateList markers={markers} shown={showUpdates} onShownChange={setShowUpdates} />
             <div className="table-wrap">
               <table>
@@ -167,6 +188,12 @@ export function KeywordDetailPage() {
             </div>
           </section>
         </>
+      )}
+      {keyword && (
+        <WatchedPage
+          keyword={keyword}
+          rankingUrl={rankings.data?.find((s) => s.url !== null)?.url ?? null}
+        />
       )}
     </>
   );

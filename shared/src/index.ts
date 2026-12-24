@@ -5,3 +5,7 @@ export * from './countries.js';
 export * from './checks.js';
 export * from './score.js';
 export * from './report.js';
+export * from './algorithmUpdates.js';
+export * from './changes.js';
+export * from './verdict.js';
+export * from './judgeHistory.js';

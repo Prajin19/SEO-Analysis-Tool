@@ -1,4 +1,4 @@
-import type { RankingSnapshot } from '@seo/shared';
+import { VERDICT_RULES, type ComparedDays, type RankingSnapshot } from '@seo/shared';
 import {
   CartesianGrid,
   Line,
@@ -11,6 +11,7 @@ import {
   YAxis,
 } from 'recharts';
 import { formatDate, formatDateTime } from '../../lib/format';
+import type { ChangeMarker } from '../changes/changeMarkers';
 import type { UpdateMarker } from './algorithmUpdates';
 
 /**
@@ -19,7 +20,11 @@ import type { UpdateMarker } from './algorithmUpdates';
  * there, and a marker sits in a separate "Not in top 10" band below position 10.
  *
  * Google updates are shaded over their rollout and numbered; UpdateList is the key. Their names
- * aren't drawn on the chart, where updates a few days apart would cover each other.
+ * aren't drawn on the chart, where updates a few days apart would cover each other. Changes to the
+ * watched page are solid lines with a letter, one row above the numbers; ChangeMarkerList is the key.
+ *
+ * With `compared`, the chart shows one verdict instead: the days before and after a change, and
+ * between them, shaded, the days that weren't counted.
  */
 
 const NOT_RANKED_ROW = 11;
@@ -27,6 +32,10 @@ const NOT_RANKED_ROW = 11;
 const AXIS_END = 11.6;
 /** 12px keeps axis labels on one line, also on a phone. */
 const AXIS_TICK = { fontSize: 12 };
+
+/** Room above the plot for a row of labels, and for a second one. */
+const LABEL_ROW = 25;
+const SECOND_ROW = 18;
 
 const DOT_RADIUS = 4;
 /** Least average distance between checks, in px, at which dots don't run into each other. */
@@ -85,16 +94,24 @@ export function chartSummary(snapshots: RankingSnapshot[]): string {
 export function RankingChart({
   snapshots,
   updates = [],
+  changes = [],
+  compared,
 }: {
   snapshots: RankingSnapshot[];
   updates?: UpdateMarker[];
+  changes?: ChangeMarker[];
+  compared?: ComparedDays;
 }) {
   const points = toChartPoints(snapshots);
+  // Recharts leaves out areas that reach past the first or last check, so cut them to fit.
+  const [first, last] = [points[0]?.time ?? 0, points.at(-1)?.time ?? 0];
+  const within = (time: string) => Math.min(last, Math.max(first, Date.parse(time)));
+  const top = LABEL_ROW + (changes.length > 0 ? SECOND_ROW : 0);
   return (
     <figure className="chart">
       <div className="chart__plot" role="img" aria-label={chartSummary(snapshots)}>
         <ResponsiveContainer width="100%" height={300}>
-          <LineChart data={points} margin={{ top: 25, right: 20, bottom: 10, left: 0 }}>
+          <LineChart data={points} margin={{ top, right: 20, bottom: 10, left: 0 }}>
             <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" />
             {updates.map((update) => (
               <ReferenceArea
@@ -114,6 +131,45 @@ export function RankingChart({
                 label={{ value: update.number, position: 'top', fill: 'var(--text)' }}
               />
             ))}
+            {changes.map(({ letter, time }) => (
+              <ReferenceLine
+                key={letter}
+                x={time}
+                stroke="var(--chart-1)"
+                strokeWidth={2}
+                label={{
+                  value: letter,
+                  position: 'top',
+                  offset: SECOND_ROW + 5,
+                  fill: 'var(--text)',
+                  fontWeight: 600,
+                }}
+              />
+            ))}
+            {compared && (
+              <ReferenceArea
+                x1={within(compared.before.from)}
+                x2={within(compared.before.to)}
+                fill="none"
+                label={{ value: 'Before', position: 'top', fill: 'var(--text)' }}
+              />
+            )}
+            {compared && (
+              <ReferenceArea
+                x1={within(compared.before.to)}
+                x2={within(compared.after.from)}
+                fill="var(--neutral)"
+                fillOpacity={0.18}
+              />
+            )}
+            {compared && (
+              <ReferenceArea
+                x1={within(compared.after.from)}
+                x2={within(compared.after.to)}
+                fill="none"
+                label={{ value: 'After', position: 'top', fill: 'var(--text)' }}
+              />
+            )}
             <XAxis
               dataKey="time"
               type="number"
@@ -175,6 +231,8 @@ export function RankingChart({
       <figcaption className="muted">
         Position 1 is the top result. Gaps in the line, and crosses at the bottom, mark checks where
         the domain wasn’t in the top 10.
+        {compared &&
+          ` The shaded days aren’t counted: the edit, and the ${VERDICT_RULES.settlingDays} days after it.`}
       </figcaption>
     </figure>
   );

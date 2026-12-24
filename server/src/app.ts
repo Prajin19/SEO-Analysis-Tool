@@ -2,6 +2,7 @@ import cookieParser from 'cookie-parser';
 import express, { type Express } from 'express';
 import type { Db } from 'mongodb';
 import { createAuthController } from './controllers/authController.js';
+import { createChangesController } from './controllers/changesController.js';
 import { createCronController, type CronOptions } from './controllers/cronController.js';
 import { createHealthController } from './controllers/healthController.js';
 import { createKeywordsController } from './controllers/keywordsController.js';
@@ -30,7 +31,12 @@ import { createHealthRouter } from './routes/health.js';
 import { createKeywordsRouter } from './routes/keywords.js';
 import { createScansRouter } from './routes/scans.js';
 import { createAuthService } from './services/authService.js';
-import { createKeywordService, type EnqueueRankCheck } from './services/keywordService.js';
+import { createChangesService } from './services/changesService.js';
+import {
+  createKeywordService,
+  type EnqueuePageScan,
+  type EnqueueRankCheck,
+} from './services/keywordService.js';
 import {
   createScanService,
   type EnqueueReport,
@@ -73,6 +79,8 @@ export interface AppDeps {
   enqueueRankCheck: EnqueueRankCheck | null;
   /** Queues a completed scan's report; null or left out: no reports (reportStatus stays null). */
   enqueueReport?: EnqueueReport | null;
+  /** Queues the first scan of a page linked to a keyword; null or left out: no page scans. */
+  enqueuePageScan?: EnqueuePageScan | null;
 }
 
 /**
@@ -95,6 +103,7 @@ export function createApp({
   inFlight,
   enqueueRankCheck,
   enqueueReport = null,
+  enqueuePageScan = null,
 }: AppDeps): Express {
   const users = createUserRepository(db);
   const requireAuth = createRequireAuth({ users, key: session.key });
@@ -108,10 +117,18 @@ export function createApp({
     enqueueReport,
   });
 
+  const keywords = createKeywordRepository(db);
+  const rankings = createRankingRepository(db);
+  const changesService = createChangesService({
+    keywords,
+    rankings,
+    scans: createScanRepository(db),
+  });
   const keywordService = createKeywordService({
-    keywords: createKeywordRepository(db),
-    rankings: createRankingRepository(db),
+    keywords,
+    rankings,
     enqueueRankCheck,
+    enqueuePageScan,
     logError,
   });
 
@@ -147,11 +164,13 @@ export function createApp({
     '/api/keywords',
     createKeywordsRouter(
       createKeywordsController(keywordService),
+      createChangesController(changesService),
       requireAuth,
       // The same per-user rule as scan creation (10 per hour), with its own counter. This is
       // baseline abuse protection only: it does not by itself keep users from exhausting the
       // shared daily Serper cap (SERPER_DAILY_CAP), which is enforced separately.
       createCreationRateLimit('keywords', limits, rateLimitStore),
+      createCreationRateLimit('pages', limits, rateLimitStore),
     ),
   );
   if (cron) app.use('/api/cron', createCronRouter(createCronController(cron)));

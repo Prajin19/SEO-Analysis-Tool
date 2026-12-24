@@ -18,15 +18,17 @@
 </p>
 
 <p align="center">
-  <b><a href="https://prajin19-seo-analyzer.vercel.app">Open the live app</a></b> &nbsp;·&nbsp; create an account, then scan any public page
+  <b><a href="https://prajin19-seo-analyzer.vercel.app">Open the live app</a></b> &nbsp;·&nbsp;
+  <b><a href="https://prajin19-seo-analyzer.vercel.app/demo">See the demo</a></b> (sample data, no account needed)
 </p>
 
-<sub>1,267 tests, 30 documented design decisions and 1 command to run it</sub>
+<sub>1,377 tests, 31 documented design decisions and 1 command to run it</sub>
 
 > **Featured snippet**
 >
 > **SEO Analyzer** is a full-stack web app that scans a web page, scores its on-page SEO from 0 to
-> 100, tells you what to fix first, and tracks where your site ranks on Google up to four times a day.
+> 100, tells you what to fix first, tracks where your site ranks on Google, and tells you whether the
+> ranking moved after you changed the page.
 > Every number is computed in code. AI is only allowed to explain the numbers, and its answer is
 > checked before anyone sees it.
 
@@ -43,6 +45,22 @@ list and report were produced by the app's own scoring code.</sub>
 ## Features
 
 ![Search: what can it do?](docs/assets/q-features.svg)
+
+<sub>seo-analyzer › changes</sub>
+
+### Did my fix work?
+
+You rewrite a title, and two weeks later the page ranks higher. Was it the title, a Google update, or
+just the usual ups and downs? The app scans a watched page once a day, notices each edit, and compares
+the keyword's typical position in the 14 days before it with the 14 days after. **When something else
+could explain the move, the verdict is "can't tell", with the reason.**
+
+![The demo page: a ranking chart with two edits marked A and B, and two shaded Google updates](docs/assets/verdict-chart.png)
+
+![A verdict: the title changed and two broken links were fixed, and the typical position went from 8 to 5 while two other keywords stayed where they were](docs/assets/verdict-card.png)
+
+[Try it without an account](https://prajin19-seo-analyzer.vercel.app/demo). The shop is made up; the
+Google updates are real, and the verdicts come from the same code the app uses.
 
 <sub>seo-analyzer › scans › overview</sub>
 
@@ -193,6 +211,7 @@ erDiagram
         string term
         string targetDomain
         string country
+        string pageUrl "watched page, or null"
         date nextCheckAt
         string claimToken "current lease"
     }
@@ -231,7 +250,8 @@ docs/     Reference, local setup guide and decision log
 | **3** | **One result per slot, even after a crash** | Fixed job ids, leases with fencing tokens, and a single transaction mean retries and restarts can't store a duplicate.                                                                                                                                                                         |
 | **4** | **A bill that can't run away**              | Paid calls go through a cache, a lock that lets one caller through, and an atomic daily cap.                                                                                                                                                                                                   |
 | **5** | **It admits what it doesn't know**          | Unverified links aren't called broken, missing rankings aren't drawn as numbers, and server timing isn't passed off as Core Web Vitals.                                                                                                                                                        |
-| **6** | **Every decision is written down**          | [30 decision records](docs/decisions.md) give the reason for each choice and the alternatives that were turned down.                                                                                                                                                                           |
+| **6** | **It checks its own advice**                | After a fix, it compares rankings before and after, and rules out Google updates, other edits and normal movement before it says anything.                                                                                                                                                     |
+| **7** | **Every decision is written down**          | [31 decision records](docs/decisions.md) give the reason for each choice and the alternatives that were turned down.                                                                                                                                                                           |
 
 <details>
 <summary><b>Security at a glance</b></summary>
@@ -317,6 +337,9 @@ npm run scan -w server -- https://example.com
    check runs straight away, then every 6 hours. You can track up to 3.
 8. **Follow the trend.** Click a keyword for its chart. Pick a period, hover to see single checks, switch
    Google updates on or off, or choose **Download CSV**.
+9. **Check whether a fix worked.** On a keyword's page, set its **Watched page**. After your next edit,
+   open **Changes**. A first verdict needs at least 7 days of checks before the edit, 3 days to settle
+   and 7 days after.
 
 ---
 
@@ -326,8 +349,8 @@ npm run scan -w server -- https://example.com
 
 |            |                                                                                                                     |
 | ---------- | ------------------------------------------------------------------------------------------------------------------- |
-| **1,267**  | automated tests (1,125 server, 142 client), all run on every push against a real Redis                              |
-| **13,600** | lines of test code for 14,300 lines of application code                                                             |
+| **1,377**  | automated tests (1,205 server, 172 client), all run on every push against a real Redis                              |
+| **15,100** | lines of test code for 16,500 lines of application code                                                             |
 | **0**      | real external services called by the tests                                                                          |
 | **2**      | CI jobs: one for lint, formatting, types and tests, and one that builds the Docker stack and tests it through nginx |
 
@@ -353,6 +376,17 @@ npm run lint && npm run typecheck && npm test
 The same page could get a different score each time, and nobody could say why. A fixed formula is
 repeatable, testable and traceable to findings. AI is good at explaining, so that is all it does.
 [Decisions 014 and 016](docs/decisions.md)
+
+</details>
+
+<details>
+<summary><b>How can it know that a fix worked?</b></summary>
+<br />
+
+It can't prove it, and it doesn't claim to: a verdict says "improved after the change", never "because
+of it". A move only counts if it is at least 2 places and larger than the keyword's normal movement.
+Days touched by a Google update or another edit are left out, and if too few remain, the verdict is
+"can't tell". [Decision 031](docs/decisions.md)
 
 </details>
 
@@ -390,6 +424,7 @@ transactions on a replica set, and a single member is enough.
 <br />
 
 - Pages are read as HTML, without running JavaScript, so content rendered in the browser isn't seen.
+- A verdict on a fix compares before and after. It isn't a controlled experiment, and edits to the body text aren't noticed.
 - Rankings cover the top 10 organic results, and speed is measured from the server, not by real visitors.
 - The automated tests use a stand-in for Gemini. One live check, on a single public page with `gemini-3.5-flash-lite`, passed both gates and matched the scan's findings. Answer quality across many pages hasn't been evaluated.
 - Outside Vercel, rate limits live in memory, so it is meant to run as one server process. On Vercel they are shared through Redis.
@@ -402,8 +437,8 @@ transactions on a replica set, and a single member is enough.
 <summary><b>What would come next?</b></summary>
 <br />
 
-Moving scans into the queue, keeping rate limits in Redis, per-user budgets for paid calls, sessions that
-can be revoked, and a hosted demo.
+Moving scans into the queue, keeping rate limits in Redis, per-user budgets for paid calls, and sessions
+that can be revoked.
 
 </details>
 

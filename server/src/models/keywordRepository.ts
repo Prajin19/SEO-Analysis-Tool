@@ -52,6 +52,8 @@ export interface KeywordDocument {
   /** 0 to MAX_KEYWORDS_PER_USER − 1; unique per user, which enforces the cap atomically. */
   slot: number;
   active: boolean;
+  /** The page scanned once a day, or null. Keywords stored before this existed lack the field. */
+  pageUrl?: string | null;
   createdAt: Date;
   /** The keyword is due when `nextCheckAt <= now`. Always a slot boundary after a check. */
   nextCheckAt: Date;
@@ -107,6 +109,12 @@ export interface ObservedLease {
   claimedAt: Date;
 }
 
+/** A page to scan daily, and whose it is. */
+export interface LinkedPage {
+  owner: Owner;
+  url: string;
+}
+
 export interface KeywordRepository {
   /**
    * @throws AppError KEYWORD_EXISTS for the same term, domain and country (case-insensitive)
@@ -117,9 +125,15 @@ export interface KeywordRepository {
   findByOwner(owner: Owner, id: ObjectId): Promise<KeywordDocument | null>;
   /** Returns false if no keyword with this id belongs to the owner. */
   deleteByOwner(owner: Owner, id: ObjectId): Promise<boolean>;
+  /** Links a page (null unlinks). Returns the updated keyword, or null if it isn't the owner's. */
+  setPage(owner: Owner, id: ObjectId, pageUrl: string | null): Promise<KeywordDocument | null>;
+  /** Whether any of the owner's active keywords is linked to exactly this page. */
+  isPageLinked(owner: Owner, pageUrl: string): Promise<boolean>;
 
   // --- System tasks (rank worker and scheduler), not owner-scoped ---------------------------
 
+  /** Every page linked to an active keyword, once per user however many keywords share it. */
+  listLinkedPages(): Promise<LinkedPage[]>;
   /** Active keywords due for a check, the most overdue first. */
   findDue(now: Date, limit?: number): Promise<KeywordDocument[]>;
   /** Takes the lease for `runId`, or returns null (not due, or someone else holds it). */
@@ -190,6 +204,7 @@ export function createKeywordRepository(
         targetDomain: targetDomain.trim().toLowerCase(),
         country: country.trim().toLowerCase(),
         active: true,
+        pageUrl: null,
         createdAt: timestamp,
         // Due at once: a new keyword is checked in the current slot (plan decision D6).
         nextCheckAt: timestamp,
@@ -234,6 +249,32 @@ export function createKeywordRepository(
     async deleteByOwner(owner, id) {
       const { deletedCount } = await keywords.deleteOne({ userId: owner.userId, _id: id });
       return deletedCount === 1;
+    },
+
+    setPage: (owner, id, pageUrl) =>
+      keywords.findOneAndUpdate(
+        { userId: owner.userId, _id: id },
+        { $set: { pageUrl } },
+        { returnDocument: 'after' },
+      ),
+
+    async isPageLinked(owner, pageUrl) {
+      const found = await keywords.findOne(
+        { userId: owner.userId, active: true, pageUrl },
+        { projection: { _id: 1 } },
+      );
+      return found !== null;
+    },
+
+    async listLinkedPages() {
+      const pages = await keywords
+        .aggregate<{ _id: { userId: ObjectId; url: string } }>([
+          { $match: { active: true, pageUrl: { $type: 'string' } } },
+          { $group: { _id: { userId: '$userId', url: '$pageUrl' } } },
+          { $sort: { _id: 1 } },
+        ])
+        .toArray();
+      return pages.map(({ _id: { userId, url } }) => ({ owner: { userId }, url }));
     },
 
     findDue: (at, limit = 100) =>

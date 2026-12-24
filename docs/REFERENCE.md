@@ -208,7 +208,8 @@ At startup the server:
    logging `Rank tracking started (every 6 h; N keyword(s) due now)`;
 7. starts the report worker and queues any report left unfinished by a previous run, logging
    `Reports started (AI model …, at most N calls a day; N open report(s) queued)` or
-   `Reports started (AI disabled (no GEMINI_API_KEY): rules-based reports only; …)`.
+   `Reports started (AI disabled (no GEMINI_API_KEY): rules-based reports only; …)`;
+8. starts the daily scans of watched pages, logging `Daily page scans started (N linked page(s))`.
 
 Ctrl+C shuts it down gracefully: it stops accepting requests and stops the worker from taking
 new jobs, lets scans and rank checks in progress finish (up to 45 s), then closes Redis, the
@@ -229,7 +230,9 @@ connection strings and the Serper key are never logged.
 | POST   | `/api/keywords` with `{"term","targetDomain","country?"}` | required | `201` with the keyword; `409 KEYWORD_EXISTS`; `422 KEYWORD_LIMIT`                 |
 | GET    | `/api/keywords`                                           | required | `200 {"items": [...]}`, oldest first                                              |
 | DELETE | `/api/keywords/:id`                                       | required | `204`, or `404`                                                                   |
+| PUT    | `/api/keywords/:id/page` with `{"url": "https://…"}`      | required | `200` with the keyword; `"url": null` stops watching; `400`, or `404`             |
 | GET    | `/api/keywords/:id/rankings?from=<iso>&to=<iso>`          | required | `200 {"items": [...]}`, newest first, or `404`                                    |
+| GET    | `/api/keywords/:id/changes`                               | required | `200` with the watched page's changes and verdicts, or `404`                      |
 
 `user` is `{ "id", "email", "createdAt" }`. Passwords and their hashes are never returned.
 
@@ -237,7 +240,7 @@ connection strings and the Serper key are never logged.
 `example.com` (no `https://`, path or port; internationalized names in their `xn--…` form).
 `country` is an ISO 3166-1 alpha-2 code, default `us` (the United Kingdom is `gb`). A keyword
 is `{ "id", "term", "targetDomain", "country", "active", "createdAt", "nextCheckAt",
-"lastCheckedAt", "lastPosition" }`. Each user can track at most **3** keywords; the same term,
+"lastCheckedAt", "lastPosition", "pageUrl" }`. Each user can track at most **3** keywords; the same term,
 domain and country (ignoring case and spacing) can't be added twice. Creating a keyword queues
 its first check at once. Deleting one stops its checks; its stored history is kept but is no
 longer reachable through the API.
@@ -327,6 +330,12 @@ domain would instead need CORS with credentials and `SameSite=None; Secure` cook
   more", and its hostname filter and the ranking chart's date range live in the URL.
 - The Keywords page shows each keyword's ranking change over 7, 30 or 90 days (`?period=`), sortable
   by biggest gain or loss, and the ranking history has the same period buttons. See decision 024.
+- **Changes** lists every edit to a watched page, newest first: what changed, the verdict and, when
+  there is one to show, a chart of the days compared. The keyword's own chart marks the same edits
+  with letters (Google updates have numbers).
+- **`/demo`** shows that feature to anyone, logged in or not, with sample data from
+  `client/src/features/demo/demoData.ts`. It calls no API for its content, and its "today" is fixed at
+  5 November 2026. The verdicts come from the same shared code as the API's. See decision 031.
 - Summary tiles head the dashboard (latest scan score, keywords tracked, how many are in the top
   10, average position) and the ranking history (latest, best and average position, and the
   change over the dates shown). Averages cover top-10 checks only. See decision 023.
@@ -363,7 +372,7 @@ domain would instead need CORS with credentials and `SameSite=None; Secure` cook
   spreadsheet would run as a formula is neutralized. See decision 026.
 - Google ranking updates are shaded and numbered on that chart, with their names below it and a
   switch to hide them. The list is maintained by hand in
-  `client/src/features/keywords/algorithmUpdates.ts`. See decision 025.
+  `shared/src/algorithmUpdates.ts`. See decision 025.
 
 ## Security
 
@@ -404,6 +413,7 @@ must come from an origin in `APP_ORIGINS`:
 | Login and register | 10 attempts per 15 minutes per client IP, shared by both endpoints |
 | Creating scans     | 10 per hour per logged-in user                                     |
 | Creating keywords  | 10 per hour per logged-in user (a separate counter from scans)     |
+| Choosing a page    | 10 per hour per logged-in user (a separate counter again)          |
 
 Reading scans and keywords, deleting keywords, `/me`, logout and health aren't limited. The
 counts are kept in the server's memory: they reset on restart and aren't shared if more than
@@ -561,6 +571,41 @@ else leaves your machine. Fill in the results as you go.
 | 10  | Clean up: delete the keywords (`curl -b jar.txt -X DELETE "$API/api/keywords/<id>" -H "Origin: $ORIGIN"`), then `docker stop seo-mongo seo-redis`  | `204` for each; the containers and their data are gone                                                                                                              |                                                                                                                                               |
 
 Notes: \_\_\_
+
+## Watched pages
+
+A keyword can be linked to one page of its domain (`PUT /api/keywords/:id/page`, or "Watched page" on
+the keyword's screen). The page is scanned at once and then once per UTC day, so that an edit to it
+can be dated and compared with the ranking.
+
+- **Which pages:** the keyword's domain, its `www.` form and its subdomains, as in the rank check.
+- **When:** 00:10 UTC and at startup on a server that runs all the time; with the daily call on Vercel.
+- **One scan a day.** The BullMQ job id is `page-{userId}-{hash of the address}-{yyyy-mm-dd}`, so
+  keywords that share a page, or two server copies, cause one scan. A page already scanned today is
+  skipped. A page that fails is tried again the next day. Missed days are never made up.
+- **What it costs:** no Serper credits and no Gemini calls: these scans have no written report.
+- **What changed:** `GET /api/keywords/:id/changes` compares neighbouring scans of exactly this
+  address from the last 90 days. See below.
+- **Where they show:** in the scan history and on the dashboard, like any other scan.
+
+### Changes and verdicts
+
+`GET /api/keywords/:id/changes` answers `{ "pageUrl", "firstScanAt", "lastScanAt", "items" }`, newest
+change first. Each item has `since` and `seenAt` (the edit was made between these two scans),
+`changes` (`{ "field", "from", "to" }`), a `verdict` and `otherKeywords`. The verdict's `kind` is:
+
+| `kind`                                    | Meaning                                                                                                                                  |
+| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `improved`, `worsened`, `no-clear-change` | The typical position `before` and `after` (null = not in the top 10), and the days `compared`. `final` is false while days still come in |
+| `measuring`                               | `days` of the `daysNeeded` have been checked since the change                                                                            |
+| `cant-tell`                               | The `reason`, such as `google-update`, `other-change` or `too-few-checks`                                                                |
+
+- **Worked out on request, not stored,** by the shared code in `shared/src/changes.ts` and
+  `verdict.ts`, put together in `judgeHistory.ts`. An updated list of Google updates or a changed rule then applies to old changes too.
+- **`otherKeywords` is context only.** It shows how the user's other keywords moved over the same
+  days, leaving out any that watch the same page. It never affects the verdict.
+- **Not known:** edits made before `firstScanAt`, and why a position moved. A verdict says what
+  happened after a change, not that the change caused it.
 
 ## Scanning a page from the command line
 

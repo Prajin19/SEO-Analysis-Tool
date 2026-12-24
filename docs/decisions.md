@@ -765,3 +765,42 @@ The chart shows at most four sites at once; the site filter reaches the rest.
 - Storing the score with each scan: faster, but old scores would go stale when a rule changes.
 - One chart with two scales, such as score and speed: it suggests a link that depends only on how
   the scales are drawn. Scatter plots show the link itself.
+
+## 031: "Did my fix work?" compares before and after, and may say "can't tell"
+
+**Decision:** A keyword can watch one page. The page is scanned once a day, neighbouring scans are
+compared to find edits, and each edit gets a verdict on whether the ranking moved afterwards.
+
+- **Typical position, before and after.** The median of the 14 days before the edit against the 14
+  days after it, skipping 3 days in which Google may not have seen the edit yet. Each side needs at
+  least 7 days with a check. A median isn't thrown off by one odd day.
+- **A move must beat the noise.** It counts only if it is at least 2 places and larger than the
+  keyword's normal movement (the width of the middle 80% of days). In simulations, this raised a false
+  alarm for 3% of steady, 8% of typical and 12% of jumpy keywords, and noticed 92%, 64% and 35% of
+  real gains of 3 places. A missed gain is cheaper than a wrong "it worked".
+- **"Can't tell" is an answer.** Days during a Google update or near another edit are left out. If too
+  few days remain, the reason is shown instead of a guess.
+- **"After", never "because of".** This is a comparison over time, not an experiment. Other keywords
+  are shown as context and never change the verdict.
+- **Verdicts are worked out on request.** Scans and positions are stored; the verdict isn't, so a new
+  Google update or a changed rule also corrects old answers.
+- **The demo runs the same rules.** `/demo` feeds invented rankings to the same `judgeHistory`
+  function the API uses. It needs no account, no server and no Serper credits, so it can't be abused
+  and works while the server is down. Its date is fixed, because with the real one the verdicts would
+  change with every new Google update.
+
+**Costs we accept:** a first answer takes at least 10 days after the edit. Google updates are listed by
+hand, and days after the last check of that list are not judged. Edits to the body text aren't noticed,
+because the scanner doesn't measure it.
+
+**Alternatives considered:**
+
+- Asking Gemini whether the fix worked: it would always sound sure, could differ each time, and
+  couldn't be tested.
+- A statistical test (such as a t-test or CausalImpact): daily positions depend on the day before, and
+  14 whole numbers are few, so a p-value would look more exact than it is. The rule can be explained in
+  a sentence.
+- Using other keywords as a control group: with at most 3 keywords, one of them moving would decide the
+  answer.
+- A shared demo account: visitors could change its data, and each keyword would cost Serper credits.
+- Canned demo results: simpler, but they could show answers the app would never give.

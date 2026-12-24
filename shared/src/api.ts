@@ -1,9 +1,11 @@
 import { z } from 'zod';
+import { PAGE_CHANGE_FIELDS } from './changes.js';
 import { SCAN_CHECK_SECTIONS } from './checks.js';
 import { isIsoCountryCode } from './countries.js';
 import { ScanResultSchema } from './scan.js';
 import { ReportSchema } from './report.js';
 import { ReportStatusSchema, ScanStatusSchema } from './status.js';
+import { CANT_TELL_REASONS } from './verdict.js';
 
 /**
  * Request and response shapes of the HTTP API, shared by the server (validation) and the
@@ -30,14 +32,13 @@ function isAbsoluteHttpUrl(value: string): boolean {
  * fetched (public address, allowed port, …) is decided by the scanner's SSRF policy, and a
  * blocked URL becomes a failed scan.
  */
-export const CreateScanRequestSchema = z.object({
-  url: z
-    .string({ error: 'url is required and must be a string' })
-    .trim()
-    .min(1, 'url is required')
-    .max(MAX_URL_LENGTH, `url must be at most ${MAX_URL_LENGTH} characters`)
-    .refine(isAbsoluteHttpUrl, 'url must be an absolute http(s) URL'),
-});
+const PageUrlSchema = z
+  .string({ error: 'url is required and must be a string' })
+  .trim()
+  .min(1, 'url is required')
+  .max(MAX_URL_LENGTH, `url must be at most ${MAX_URL_LENGTH} characters`)
+  .refine(isAbsoluteHttpUrl, 'url must be an absolute http(s) URL');
+export const CreateScanRequestSchema = z.object({ url: PageUrlSchema });
 export type CreateScanRequest = z.infer<typeof CreateScanRequestSchema>;
 
 /** A MongoDB ObjectId as a 24-character hex string. */
@@ -273,6 +274,19 @@ export const CreateKeywordRequestSchema = z.object({
 });
 export type CreateKeywordRequest = z.infer<typeof CreateKeywordRequestSchema>;
 
+/**
+ * Body of `PUT /api/keywords/:id/page`: the page to watch, or null to stop. The address is stored
+ * in one spelling (lowercase host, no `#part`), so its scans can be found by it.
+ */
+export const LinkPageRequestSchema = z.object({
+  url: PageUrlSchema.transform((value) => {
+    const url = new URL(value);
+    url.hash = '';
+    return url.href;
+  }).nullable(),
+});
+export type LinkPageRequest = z.infer<typeof LinkPageRequestSchema>;
+
 /** A tracked keyword as the API returns it (no internal lease or ownership fields). */
 export const KeywordSchema = z.object({
   id: IdSchema,
@@ -286,6 +300,8 @@ export const KeywordSchema = z.object({
   lastCheckedAt: IsoDateSchema.nullable(),
   /** Position in the top results at the last check, or null (not found, or not checked yet). */
   lastPosition: z.number().int().positive().nullable(),
+  /** The page scanned once a day to find what changed on it, or null. */
+  pageUrl: z.string().nullable(),
 });
 export type Keyword = z.infer<typeof KeywordSchema>;
 
@@ -331,3 +347,64 @@ export const RankingListResponseSchema = z.object({
   items: z.array(RankingSnapshotSchema).max(RANKING_HISTORY_MAX),
 });
 export type RankingListResponse = z.infer<typeof RankingListResponseSchema>;
+
+// --- Changes to a watched page, and what the ranking did afterwards --------------------------
+
+/** How far back the changes response goes, by when a change was first seen. */
+export const CHANGES_DAYS = 90;
+
+const PeriodSchema = z.object({ from: IsoDateSchema, to: IsoDateSchema });
+/** A typical (median) position: x.5 between two places, null = not in the top 10. */
+const TypicalPositionSchema = z.number().min(1).max(10).nullable();
+
+/** See `Verdict` in verdict.ts. */
+export const VerdictSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.enum(['improved', 'worsened', 'no-clear-change']),
+    before: TypicalPositionSchema,
+    after: TypicalPositionSchema,
+    final: z.boolean(),
+    compared: z.object({ before: PeriodSchema, after: PeriodSchema }),
+  }),
+  z.object({
+    kind: z.literal('measuring'),
+    days: z.number().int().nonnegative(),
+    daysNeeded: z.number().int().positive(),
+  }),
+  z.object({ kind: z.literal('cant-tell'), reason: z.enum(CANT_TELL_REASONS) }),
+]);
+
+/** One change to a watched page: made after the scan at `since`, first seen at `seenAt`. */
+export const JudgedChangeSchema = z.object({
+  since: IsoDateSchema,
+  seenAt: IsoDateSchema,
+  changes: z
+    .array(
+      z.object({
+        field: z.enum(PAGE_CHANGE_FIELDS),
+        from: z.string().nullable(),
+        to: z.string().nullable(),
+      }),
+    )
+    .min(1),
+  verdict: VerdictSchema,
+  /**
+   * How the user's other keywords moved over the same days. Context only: it never affects the
+   * verdict, because at most two keywords are too few to prove anything.
+   */
+  otherKeywords: z.array(
+    z.object({ term: z.string(), before: TypicalPositionSchema, after: TypicalPositionSchema }),
+  ),
+});
+export type JudgedChange = z.infer<typeof JudgedChangeSchema>;
+
+/** Response of `GET /api/keywords/:id/changes`: newest change first. */
+export const ChangeListResponseSchema = z.object({
+  /** The watched page; null when the keyword has none (then there are no changes either). */
+  pageUrl: z.string().nullable(),
+  /** The oldest and newest scans compared. Changes before the first one are unknown. */
+  firstScanAt: IsoDateSchema.nullable(),
+  lastScanAt: IsoDateSchema.nullable(),
+  items: z.array(JudgedChangeSchema),
+});
+export type ChangeListResponse = z.infer<typeof ChangeListResponseSchema>;

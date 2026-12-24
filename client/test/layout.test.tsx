@@ -24,7 +24,7 @@ describe('app shell', () => {
         .filter((link) => link.getAttribute('aria-current') === 'page')
         .map((link) => link.textContent);
 
-    expect(within(nav).getAllByRole('link')).toHaveLength(4);
+    expect(within(nav).getAllByRole('link')).toHaveLength(5);
     expect(current()).toEqual(['Scan history']);
 
     await user.click(within(nav).getByRole('link', { name: 'Keywords' }));

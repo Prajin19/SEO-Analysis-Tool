@@ -1,4 +1,11 @@
-import type { Keyword, Scan, ScanResult, ScanSummary, ScanTrendPoint } from '@seo/shared';
+import type {
+  JudgedChange,
+  Keyword,
+  Scan,
+  ScanResult,
+  ScanSummary,
+  ScanTrendPoint,
+} from '@seo/shared';
 
 export const USER = {
   id: '665f1c2e9b1d4a0012345678',
@@ -91,6 +98,7 @@ export function keyword(overrides: Partial<Keyword> = {}): Keyword {
     nextCheckAt: '2026-11-29T12:00:00.000Z',
     lastCheckedAt: '2026-11-29T06:05:00.000Z',
     lastPosition: 3,
+    pageUrl: null,
     ...overrides,
   };
 }
@@ -116,6 +124,27 @@ export function trendPoint(overrides: Partial<ScanTrendPoint> = {}): ScanTrendPo
     ttfbMs: 250,
     totalMs: 400,
     htmlBytes: 20_480,
+    ...overrides,
+  };
+}
+
+/** One change to a watched page, improved unless overridden. */
+export function judgedChange(overrides: Partial<JudgedChange> = {}): JudgedChange {
+  return {
+    since: '2026-10-19T01:00:00.000Z',
+    seenAt: '2026-10-20T01:00:00.000Z',
+    changes: [{ field: 'title', from: 'Shoes', to: 'Running shoes for beginners' }],
+    verdict: {
+      kind: 'improved',
+      before: 8,
+      after: 5,
+      final: true,
+      compared: {
+        before: { from: '2026-10-05T01:00:00.000Z', to: '2026-10-19T01:00:00.000Z' },
+        after: { from: '2026-10-23T01:00:00.000Z', to: '2026-11-06T01:00:00.000Z' },
+      },
+    },
+    otherKeywords: [],
     ...overrides,
   };
 }

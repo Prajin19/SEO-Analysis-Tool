@@ -14,8 +14,10 @@ import type { SessionConfig } from './lib/session.js';
 import { createScanRepository } from './models/scanRepository.js';
 import { createSafeHttp, type SafeHttpClient } from './net/safeHttp.js';
 import { connectRanking, type ConnectedRanking, type RankingOptions } from './queue/ranking.js';
+import { connectPageScans, type ConnectedPageScans } from './queue/pageScans.js';
 import { connectReports, type ConnectedReports, type ReportOptions } from './queue/reports.js';
 import { markInterruptedScans } from './services/interruptedScanCleanup.js';
+import { createScanService } from './services/scanService.js';
 
 /**
  * Starting and stopping the API server.
@@ -26,7 +28,9 @@ import { markInterruptedScans } from './services/interruptedScanCleanup.js';
  * Cleanup runs before the server accepts requests, so it can't touch a scan started by this
  * process. If any step fails, everything already opened is closed again, in reverse order.
  * Scans stay synchronous; rank checks and reports (Milestone 6) run in the background, each
- * with its own BullMQ queue and worker, started after the server is listening.
+ * with its own BullMQ queue and worker, started after the server is listening. So do the daily scans
+ * of pages linked to keywords, which run whenever rank tracking does: they exist to be compared
+ * with it, and use the same Redis.
  *
  * **Graceful shutdown (`stop()`):**
  * 1. Stop accepting new connections, closing idle keep-alive connections as they appear.
@@ -93,6 +97,7 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
   let http: SafeHttpClient | undefined;
   let ranking: ConnectedRanking | undefined;
   let reports: ConnectedReports | undefined;
+  let pageScans: ConnectedPageScans | undefined;
   let server: Server | undefined;
 
   try {
@@ -114,8 +119,26 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
 
     http = createHttp();
     const inFlight = createInFlightTracker();
+    if (options.ranking) {
+      // The same scan as POST /api/scans, but without a report: no AI call for a daily check.
+      const { createScan } = createScanService({
+        repo: createScanRepository(mongo.db),
+        http,
+        logError,
+        inFlight,
+      });
+      const { redisUrl, keyPrefix, now } = options.ranking;
+      pageScans = await connectPageScans({
+        db: mongo.db,
+        options: { redisUrl, keyPrefix, now },
+        createScan,
+        log,
+        logError,
+      });
+    }
     const rankChecks = ranking;
     const reportQueue = reports;
+    const pageScanQueue = pageScans;
     const app = createApp({
       db: mongo.db,
       http,
@@ -128,6 +151,7 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
       // HTTP tests leave it out; index.ts always enables it) they wait for a future tick.
       enqueueRankCheck: rankChecks ? (keywordId) => rankChecks.enqueueKeyword(keywordId) : null,
       enqueueReport: reportQueue ? (scanId) => reportQueue.enqueue(scanId) : null,
+      enqueuePageScan: pageScanQueue ? (owner, url) => pageScanQueue.enqueue(owner, url) : null,
     });
     if (!ranking) log('Rank tracking is disabled: no ranking options were given');
     const openServer = await listen(app, options.port, options.host);
@@ -136,11 +160,13 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
 
     await ranking?.start();
     await reports?.start();
+    await pageScans?.start();
 
     const openMongo = mongo;
     const openHttp = http;
     const openRanking = ranking;
     const openReports = reports;
+    const openPageScans = pageScans;
     let stopping: Promise<void> | undefined;
 
     async function shutdown(): Promise<void> {
@@ -152,6 +178,7 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
       const idleSweep = setInterval(() => openServer.closeIdleConnections(), 250);
       const workerStopped = openRanking?.stopWorker(deadline);
       const reportWorkerStopped = openReports?.stopWorker(deadline);
+      const pageScanWorkerStopped = openPageScans?.stopWorker(deadline);
 
       // 2. Wait for scans in progress (including ones whose client has left).
       const allFinished = await inFlight.waitForIdle(shutdownGraceMs);
@@ -176,8 +203,10 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
       //    (destroy), because close() would wait for them to finish.
       await workerStopped;
       await reportWorkerStopped;
+      await pageScanWorkerStopped;
       await openRanking?.close();
       await openReports?.close();
+      await openPageScans?.close();
       await (allFinished ? openHttp.close() : openHttp.destroy());
       await openMongo.close();
     }
@@ -195,6 +224,7 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
         openServer.closeAllConnections();
       });
     }
+    await pageScans?.close();
     await reports?.close();
     await ranking?.close();
     await http
